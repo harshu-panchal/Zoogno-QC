@@ -13,7 +13,6 @@ import { toast } from 'sonner';
 import { ShieldCheck, Package } from 'lucide-react';
 import { loadProductDetailSheet, preloadProductDetailSheet } from '../shared/productDetailLoader';
 import AppUpdatePopup from './AppUpdatePopup';
-import MobileAppBanner from './MobileAppBanner';
 
 const MiniCart = lazy(() => import('../shared/MiniCart'));
 const ProductDetailSheet = lazy(loadProductDetailSheet);
@@ -144,18 +143,15 @@ const CustomerLayout = ({ children, showHeader: showHeaderProp, fullHeight = fal
 
     const skipSafeAreaBottom = skipSafeAreaBottomRoutes.includes(path);
     const isFixedHeaderPage = path === '/' || path === '/categories';
-    const hideBannerRoutes = ['/checkout', '/chat', '/payment-status'];
-    const shouldShowBanner = !hideBannerRoutes.includes(path) && !isProductDetailOpen;
 
     return (
         <div 
             className={cn(
                 "min-h-screen bg-slate-50 flex flex-col font-sans",
-                !isFixedHeaderPage && !isStorePage && "max-md:[padding-top:calc(max(env(safe-area-inset-top),_32px)+var(--app-banner-height,0px))]",
+                !isFixedHeaderPage && !isStorePage && "max-md:[padding-top:max(env(safe-area-inset-top),_32px)]",
                 !skipSafeAreaBottom && "max-md:[padding-bottom:max(env(safe-area-inset-bottom),_32px)]",
             )}
         >
-            {shouldShowBanner && <MobileAppBanner />}
             <AppUpdatePopup />
 
             {/* Header logic: Always show on desktop if showHeader is true. On mobile, hide if product detail is open. */}
