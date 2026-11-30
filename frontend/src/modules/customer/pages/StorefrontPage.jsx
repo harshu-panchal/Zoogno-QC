@@ -30,6 +30,7 @@ import { customerApi } from "../services/customerApi";
 import { useLocation as useAppLocation } from "../context/LocationContext";
 import { useCart } from "../context/CartContext";
 import { useProductDetail } from "../context/ProductDetailContext";
+import VariantSelectorSheet from "../components/shared/VariantSelectorSheet";
 import { toast } from "sonner";
 
 // High-definition fallback restaurant ambiance video
@@ -55,12 +56,13 @@ const StorefrontPage = () => {
   const { sellerId } = useParams();
   const navigate = useNavigate();
   const { currentLocation, isLocationReady } = useAppLocation();
-  const { cart, cartCount, addToCart, updateQuantity } = useCart();
+  const { cart, cartCount, addToCart, updateQuantity, removeFromCart } = useCart();
   const { openProduct } = useProductDetail();
 
   const [loading, setLoading] = useState(true);
   const [storeData, setStoreData] = useState(null);
   const [error, setError] = useState(null);
+  const [variantSheetProduct, setVariantSheetProduct] = useState(null);
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState("");
@@ -213,19 +215,22 @@ const StorefrontPage = () => {
   const isItemMatchingFilters = (item, f) => {
     // 1. Food preference (veg / non-veg / egg)
     if (f.foodPreference === "veg") {
-      const pref = String(item.foodPreference || "").toLowerCase();
+      const pref = String(item.foodPreference || "").toLowerCase().trim();
+      if (pref === "non-veg" || pref === "non_veg" || pref === "egg") return false;
       const isVeg =
         pref === "veg" ||
         pref === "pure_veg" ||
-        (!pref.includes("non") &&
-          !item.name?.toLowerCase().includes("chicken") &&
+        (!item.name?.toLowerCase().includes("chicken") &&
           !item.name?.toLowerCase().includes("mutton") &&
           !item.name?.toLowerCase().includes("egg") &&
           !item.name?.toLowerCase().includes("fish"));
       if (!isVeg) return false;
     } else if (f.foodPreference === "non-veg") {
-      const pref = String(item.foodPreference || "").toLowerCase();
+      const pref = String(item.foodPreference || "").toLowerCase().trim();
+      if (pref === "veg" || pref === "pure_veg") return false;
       const isNonVeg =
+        pref === "non-veg" ||
+        pref === "non_veg" ||
         pref.includes("non") ||
         item.name?.toLowerCase().includes("chicken") ||
         item.name?.toLowerCase().includes("mutton") ||
@@ -346,13 +351,15 @@ const StorefrontPage = () => {
   // Top highlight offer
   const topCoupon = coupons[0];
 
-  // Helper to get cart quantity for an item
+  // Helper to get total cart quantity for an item (across all variants)
   const getItemQuantity = (productId) => {
-    const found = cart.find(
-      (item) =>
-        (item.productId?._id || item.productId || item._id) === productId
-    );
-    return found ? found.quantity : 0;
+    return cart.reduce((total, cartItem) => {
+      const cartPId = cartItem.productId?._id || cartItem.productId || cartItem.id || cartItem._id;
+      if (cartPId === productId) {
+        return total + (cartItem.quantity || 0);
+      }
+      return total;
+    }, 0);
   };
 
   const handleShare = async () => {
@@ -546,10 +553,23 @@ const StorefrontPage = () => {
 
           {/* Pure Veg / Non-Veg Badge */}
           <div className="flex items-center gap-2 mb-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <Leaf size={12} className="text-emerald-600 fill-emerald-600" />
-              {foodTypeLabel}
-            </span>
+            {seller.foodType === "PURE_VEG" ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <Leaf size={12} className="text-emerald-600 fill-emerald-600" />
+                {foodTypeLabel}
+              </span>
+            ) : seller.foodType === "NON_VEG" ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-rose-50 text-rose-700 border border-rose-200">
+                <span className="w-2 h-2 rounded-full bg-rose-600" />
+                {foodTypeLabel}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-slate-100 text-slate-700 border border-slate-200">
+                <span className="w-2 h-2 rounded-full bg-emerald-600" />
+                <span className="w-2 h-2 rounded-full bg-rose-600 -ml-0.5" />
+                {foodTypeLabel}
+              </span>
+            )}
           </div>
 
           {/* Store Name & High-Contrast Rating Badge (Reference match) */}
@@ -811,11 +831,40 @@ const StorefrontPage = () => {
                 <div className="divide-y divide-slate-100">
                   {cat.items.map((item) => {
                     const quantity = getItemQuantity(item._id);
-                    const isVeg = item.foodPreference !== "non_veg";
+                    const normalizedPref = String(item.foodPreference || "").toLowerCase().trim();
+                    const hasFoodBadge =
+                      normalizedPref === "veg" ||
+                      normalizedPref === "pure_veg" ||
+                      normalizedPref === "non-veg" ||
+                      normalizedPref === "non_veg";
+                    const isVeg = normalizedPref === "veg" || normalizedPref === "pure_veg";
                     const dishImage =
                       item.mainImage ||
                       item.image ||
                       "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&q=80&w=300";
+
+                    const hasVariantsList = Array.isArray(item.variants) && item.variants.length > 0;
+                    const hasVariants = Array.isArray(item.variants) && item.variants.length > 1;
+                    const allVariantsOutOfStock =
+                      hasVariantsList &&
+                      item.variants.every((v) => v.stock !== undefined && Number(v.stock) <= 0);
+                    const isOutOfStock =
+                      Boolean(item.isOutOfStock) ||
+                      (hasVariantsList
+                        ? allVariantsOutOfStock
+                        : item.stock !== undefined && Number(item.stock) <= 0);
+
+                    const defaultVariant = hasVariantsList
+                      ? item.variants.find((v) => v.stock === undefined || Number(v.stock) > 0) || item.variants[0]
+                      : null;
+                    const defaultVariantSku = defaultVariant ? String(defaultVariant.sku || defaultVariant.name || "").trim() : "";
+                    const displayPrice = defaultVariant?.salePrice || defaultVariant?.price || item.salePrice || item.price;
+                    const displayOriginalPrice =
+                      defaultVariant?.salePrice && defaultVariant.salePrice < defaultVariant.price
+                        ? defaultVariant.price
+                        : item.salePrice && item.salePrice < item.price
+                        ? item.price
+                        : null;
 
                     return (
                       <div
@@ -827,17 +876,31 @@ const StorefrontPage = () => {
                           onClick={() => openProduct && openProduct(item)}
                           className="flex-1 min-w-0 pr-2 cursor-pointer"
                         >
-                          <VegIndicator isVeg={isVeg} />
+                          {(hasFoodBadge || hasVariants) && (
+                            <div className="flex items-center gap-2">
+                              {hasFoodBadge && <VegIndicator isVeg={isVeg} />}
+                              {hasVariants && (
+                                <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                                  {item.variants.length} options
+                                </span>
+                              )}
+                            </div>
+                          )}
                           <h3 className="text-sm sm:text-base font-bold text-slate-900 mt-1.5 leading-snug hover:text-brand-600 transition-colors">
                             {item.name}
                           </h3>
                           <div className="flex items-center gap-2 mt-1">
                             <span className="text-sm sm:text-base font-black text-slate-900">
-                              ₹{item.salePrice || item.price}
+                              ₹{displayPrice}
                             </span>
-                            {item.salePrice && item.salePrice < item.price && (
+                            {displayOriginalPrice && (
                               <span className="text-xs text-slate-400 line-through">
-                                ₹{item.price}
+                                ₹{displayOriginalPrice}
+                              </span>
+                            )}
+                            {hasVariants && (
+                              <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60 uppercase">
+                                Customisable
                               </span>
                             )}
                           </div>
@@ -866,37 +929,100 @@ const StorefrontPage = () => {
                             alt={item.name}
                             loading="lazy"
                             onClick={() => openProduct && openProduct(item)}
-                            className="w-full h-full object-cover rounded-2xl bg-slate-100 shadow-xs cursor-pointer hover:opacity-95 transition-opacity"
+                            className={`w-full h-full object-cover rounded-2xl bg-slate-100 shadow-xs cursor-pointer transition-opacity ${
+                              isOutOfStock ? "opacity-45 grayscale" : "hover:opacity-95"
+                            }`}
                           />
 
+                          {isOutOfStock && (
+                            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                              <span className="bg-slate-900/80 backdrop-blur-xs text-white text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md shadow-xs">
+                                Out of Stock
+                              </span>
+                            </div>
+                          )}
+
                           {/* Floating ADD Button (Zomato/Swiggy exact layout) */}
-                          <div className="absolute -bottom-2 inset-x-0 flex justify-center">
-                            {quantity === 0 ? (
+                          <div className="absolute -bottom-2 inset-x-0 flex flex-col items-center">
+                            {isOutOfStock && quantity === 0 ? (
+                              <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-400 border border-slate-200 font-bold text-[10px] uppercase tracking-wider shadow-xs select-none cursor-not-allowed">
+                                Out of Stock
+                              </span>
+                            ) : quantity === 0 ? (
                               <button
-                                onClick={() => addToCart(item)}
-                                className="px-5 py-1.5 rounded-xl bg-white text-emerald-700 border border-emerald-300 font-black text-xs uppercase tracking-wider shadow-md hover:bg-emerald-50 active:scale-95 transition-all"
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (hasVariants) {
+                                    setVariantSheetProduct(item);
+                                  } else {
+                                    addToCart({
+                                      ...item,
+                                      variantSku: defaultVariantSku,
+                                      variantName: defaultVariant?.name || "",
+                                      price: defaultVariant?.price || item.price,
+                                      salePrice: defaultVariant?.salePrice || item.salePrice,
+                                    });
+                                  }
+                                }}
+                                className="px-5 py-1.5 rounded-xl bg-white text-emerald-700 border border-emerald-300 font-black text-xs uppercase tracking-wider shadow-md hover:bg-emerald-50 active:scale-95 transition-all flex flex-col items-center cursor-pointer"
                               >
-                                ADD
+                                <span>ADD</span>
+                                {hasVariants && (
+                                  <span className="text-[8px] font-bold text-emerald-600 lowercase tracking-normal -mt-0.5">
+                                    customisable
+                                  </span>
+                                )}
                               </button>
                             ) : (
-                              <div className="flex items-center bg-white text-emerald-700 border border-emerald-400 rounded-xl shadow-md overflow-hidden font-black text-xs">
-                                <button
-                                  onClick={() =>
-                                    updateQuantity(item._id, -1)
-                                  }
-                                  className="px-2.5 py-1 hover:bg-slate-100 active:scale-90"
-                                >
-                                  <Minus size={13} />
-                                </button>
-                                <span className="px-2">{quantity}</span>
-                                <button
-                                  onClick={() =>
-                                    updateQuantity(item._id, 1)
-                                  }
-                                  className="px-2.5 py-1 hover:bg-slate-100 active:scale-90"
-                                >
-                                  <Plus size={13} />
-                                </button>
+                              <div className="flex flex-col items-center">
+                                <div className="flex items-center bg-white text-emerald-700 border border-emerald-400 rounded-xl shadow-md overflow-hidden font-black text-xs">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (hasVariants) {
+                                        setVariantSheetProduct(item);
+                                      } else {
+                                        if (quantity === 1) {
+                                          removeFromCart(item._id, defaultVariantSku);
+                                        } else {
+                                          updateQuantity(item._id, -1, defaultVariantSku);
+                                        }
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 hover:bg-slate-100 active:scale-90 cursor-pointer"
+                                  >
+                                    <Minus size={13} />
+                                  </button>
+                                  <span className="px-2">{quantity}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (hasVariants) {
+                                        setVariantSheetProduct(item);
+                                      } else {
+                                        updateQuantity(item._id, 1, defaultVariantSku);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 hover:bg-slate-100 active:scale-90 cursor-pointer"
+                                  >
+                                    <Plus size={13} />
+                                  </button>
+                                </div>
+                                {hasVariants && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setVariantSheetProduct(item);
+                                    }}
+                                    className="text-[9px] font-bold text-emerald-700 hover:underline mt-0.5 bg-white/90 px-1 rounded shadow-2xs cursor-pointer"
+                                  >
+                                    Customisable
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -1441,6 +1567,15 @@ const StorefrontPage = () => {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Variant Selector Sheet for items with variants */}
+      {variantSheetProduct && (
+        <VariantSelectorSheet
+          product={variantSheetProduct}
+          isOpen={Boolean(variantSheetProduct)}
+          onClose={() => setVariantSheetProduct(null)}
+        />
+      )}
     </div>
   );
 };

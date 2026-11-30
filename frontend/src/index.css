@@ -49,6 +49,7 @@
 
   /* Cart pill fill — overridden on Home by MainLocationHeader */
   --customer-mini-cart-color: var(--primary);
+  --app-banner-height: 0px;
 
   /* --- Context-Aware Chat UI Theme --- */
   --chat-bg-dark: #092C17;
@@ -449,6 +450,25 @@ body.modal-open-hide-cart [data-mini-cart] {
   visibility: hidden !important;
   opacity: 0 !important;
   pointer-events: none !important;
+}
+
+/* Mobile App Banner layout adjustments */
+@media (max-width: 767px) {
+  .home-content-pt {
+    padding-top: calc(190px + var(--app-banner-height, 0px)) !important;
+  }
+  .categories-content-pt {
+    padding-top: calc(180px + var(--app-banner-height, 0px)) !important;
+  }
+  .sticky.top-0 {
+    top: var(--app-banner-height, 0px) !important;
+  }
+}
+
+@media (min-width: 768px) {
+  :root {
+    --app-banner-height: 0px !important;
+  }
 }
 
 /* trigger */

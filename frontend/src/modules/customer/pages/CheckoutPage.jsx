@@ -1638,43 +1638,87 @@ const CheckoutPage = () => {
 
       {/* Address Selection Modal */}
       <Dialog open={isAddressModalOpen} onOpenChange={setIsAddressModalOpen}>
-        <DialogContent className="sm:max-w-[425px]">
-          <DialogHeader>
-            <DialogTitle>Select Delivery Address</DialogTitle>
-            <DialogDescription>Choose where you want your order delivered.</DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4 py-4">
-            {locationSavedAddresses.map((addr) => (
-              <button
-                key={addr.id}
-                onClick={() => handleSelectSavedAddress(addr)}
-                disabled={isResolvingAddressCoords}
-                className={`w-full p-4 rounded-2xl border-2 text-left transition-all ${currentAddress.id === addr.id
-                    ? "border-primary bg-brand-50 shadow-sm"
-                    : "border-slate-100 bg-white hover:border-slate-200"
-                  }`}>
-                <div className="flex items-center gap-3 mb-2">
-                  <div className={`p-2 rounded-full ${currentAddress.id === addr.id ? "bg-primary text-primary-foreground" : "bg-slate-100 text-slate-500"}`}>
-                    <MapPin size={16} />
-                  </div>
-                  <span className="font-black text-slate-800 uppercase tracking-widest text-[10px]">{addr.label}</span>
-                </div>
-                <p className="text-sm font-bold text-slate-800">{user?.name || currentAddress.name}</p>
-                <p className="text-xs text-slate-500 leading-relaxed mb-1">{addr.address}</p>
-                {addr.phone && (
-                  <p className="text-[11px] text-slate-400 font-medium">Phone: {addr.phone}</p>
-                )}
-              </button>
-            ))}
+        <DialogContent className="w-full max-w-lg sm:max-w-[480px] max-h-[85vh] sm:max-h-[80vh] flex flex-col p-0 overflow-hidden rounded-t-[28px] sm:rounded-3xl max-sm:fixed max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0 max-sm:left-0 max-sm:translate-x-0 max-sm:w-full max-sm:border-x-0 max-sm:border-b-0">
+          {/* Header */}
+          <div className="p-5 pb-3 sm:p-6 sm:pb-4 border-b border-slate-100 flex-shrink-0">
+            <DialogHeader className="text-left">
+              <DialogTitle className="text-lg font-black text-slate-900">Select Delivery Address</DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
+                Choose where you want your order delivered.
+              </DialogDescription>
+            </DialogHeader>
           </div>
-          <DialogFooter>
+
+          {/* Scrollable Address List */}
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 overscroll-contain">
+            {locationSavedAddresses && locationSavedAddresses.length > 0 ? (
+              locationSavedAddresses.map((addr) => {
+                const isSelected = currentAddress.id === addr.id;
+                return (
+                  <button
+                    key={addr.id}
+                    type="button"
+                    onClick={() => handleSelectSavedAddress(addr)}
+                    disabled={isResolvingAddressCoords}
+                    className={`w-full p-4 rounded-2xl border-2 text-left transition-all ${
+                      isSelected
+                        ? "border-primary bg-brand-50/70 shadow-sm"
+                        : "border-slate-100 bg-white hover:border-slate-200 active:scale-[0.99]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className={`p-2 rounded-full ${
+                            isSelected
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          <MapPin size={16} />
+                        </div>
+                        <span className="font-black text-slate-800 uppercase tracking-widest text-[11px]">
+                          {addr.label || "Other"}
+                        </span>
+                      </div>
+                      {isSelected && (
+                        <span className="text-[11px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
+                          Selected
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm font-bold text-slate-800 mb-0.5">
+                      {user?.name || currentAddress.name || "Customer"}
+                    </p>
+                    <p className="text-xs text-slate-500 leading-relaxed mb-1.5">{addr.address}</p>
+                    {addr.phone && (
+                      <p className="text-[11px] text-slate-400 font-medium">Phone: {addr.phone}</p>
+                    )}
+                  </button>
+                );
+              })
+            ) : (
+              <div className="py-8 text-center text-slate-400">
+                <MapPin size={32} className="mx-auto mb-2 opacity-40 text-slate-400" />
+                <p className="text-sm font-bold text-slate-600">No saved addresses</p>
+                <p className="text-xs text-slate-400 mt-1">Add a new delivery address below</p>
+              </div>
+            )}
+          </div>
+
+          {/* Fixed Footer */}
+          <div className="p-4 sm:p-6 pt-3 border-t border-slate-100 bg-slate-50/60 flex-shrink-0 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
             <Button
               variant="outline"
-              className="w-full border-brand-600 text-brand-600 hover:bg-brand-50"
-              onClick={() => navigate("/addresses")}>
+              className="w-full h-11 border-brand-600 text-brand-600 hover:bg-brand-50 font-bold rounded-xl active:scale-95 transition-transform"
+              onClick={() => {
+                setIsAddressModalOpen(false);
+                navigate("/addresses");
+              }}
+            >
               <Plus size={16} className="mr-2" /> Add New Address
             </Button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
 
@@ -1691,18 +1735,18 @@ const CheckoutPage = () => {
 
       {/* Edit Current Address Modal */}
       <Dialog open={isEditAddressOpen} onOpenChange={setIsEditAddressOpen}>
-        <DialogContent className="sm:max-w-[425px] overflow-hidden p-0">
+        <DialogContent className="w-full max-w-lg sm:max-w-[480px] max-h-[85vh] sm:max-h-[80vh] flex flex-col p-0 overflow-hidden rounded-t-[28px] sm:rounded-3xl max-sm:fixed max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0 max-sm:left-0 max-sm:translate-x-0 max-sm:w-full max-sm:border-x-0 max-sm:border-b-0">
           <motion.div
             initial={{ y: "100%", opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: "100%", opacity: 0 }}
             transition={{ type: "spring", stiffness: 260, damping: 25 }}
-            className="p-6">
-            <DialogHeader>
-              <DialogTitle>Edit Delivery Address</DialogTitle>
-              <DialogDescription>Update the details of your current delivery address.</DialogDescription>
+            className="p-5 sm:p-6 flex flex-col max-h-[85vh] overflow-hidden">
+            <DialogHeader className="text-left flex-shrink-0">
+              <DialogTitle className="text-lg font-black text-slate-900">Edit Delivery Address</DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">Update the details of your current delivery address.</DialogDescription>
             </DialogHeader>
-            <div className="grid gap-4 py-4 max-h-[60vh] overflow-y-auto px-1">
+            <div className="grid gap-4 py-4 flex-1 overflow-y-auto px-1">
               <div className="grid gap-2">
                 <Label className="text-xs font-semibold text-slate-700">Pin Location on Map</Label>
                 <MapPicker

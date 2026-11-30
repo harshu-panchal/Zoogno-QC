@@ -626,7 +626,7 @@ export const getStorefrontDetails = async (req, res) => {
       status: "active",
       approvalStatus: "approved",
     })
-      .select("name slug description price salePrice stock mainImage foodPreference weight ratingAverage ratingCount categoryId isFeatured tags sellerId")
+      .select("name slug description price salePrice stock mainImage foodPreference weight ratingAverage ratingCount categoryId isFeatured tags sellerId variants isOutOfStock")
       .populate("categoryId", "name")
       .sort({ isFeatured: -1, createdAt: -1 })
       .lean();

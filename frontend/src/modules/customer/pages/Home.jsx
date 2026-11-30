@@ -597,7 +597,7 @@ const Home = () => {
   };
 
   return (
-    <div className={`min-h-screen pt-[190px] md:pt-[250px] ${products.length === 0 && !isLoading ? "bg-white" : "bg-[#F5F7F8]"}`}>
+    <div className={cn("min-h-screen home-content-pt pt-[190px] md:pt-[250px] transition-[padding-top] duration-200", products.length === 0 && !isLoading ? "bg-white" : "bg-[#F5F7F8]")}>
       <SEO title="Home" description="Welcome to our store" />
       {showLocationModal && (
         <LocationPermissionModal onComplete={() => setShowLocationModal(false)} />

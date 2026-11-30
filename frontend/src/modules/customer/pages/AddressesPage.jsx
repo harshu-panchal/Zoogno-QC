@@ -372,14 +372,14 @@ const AddressesPage = () => {
 
             {/* Add Address Modal */}
             <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-                <DialogContent className="sm:max-w-[425px]">
-                    <DialogHeader>
+                <DialogContent className="w-full max-w-lg sm:max-w-[480px] max-h-[85vh] sm:max-h-[80vh] flex flex-col p-5 sm:p-6 overflow-hidden rounded-t-[28px] sm:rounded-3xl max-sm:fixed max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0 max-sm:left-0 max-sm:translate-x-0 max-sm:w-full max-sm:border-x-0 max-sm:border-b-0">
+                    <DialogHeader className="text-left flex-shrink-0">
                         <DialogTitle>Add New Address</DialogTitle>
                         <DialogDescription>
                             Enter your delivery details below.
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="grid gap-4 py-4 max-h-[60vh] overflow-y-auto px-1">
+                    <div className="grid gap-4 py-4 flex-1 overflow-y-auto px-1">
                         <div className="grid gap-2">
                             <Label>Pin Location on Map</Label>
                             <MapPicker
@@ -454,14 +454,14 @@ const AddressesPage = () => {
 
             {/* Edit Address Modal */}
             <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
-                <DialogContent className="sm:max-w-[425px]">
-                    <DialogHeader>
+                <DialogContent className="w-full max-w-lg sm:max-w-[480px] max-h-[85vh] sm:max-h-[80vh] flex flex-col p-5 sm:p-6 overflow-hidden rounded-t-[28px] sm:rounded-3xl max-sm:fixed max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0 max-sm:left-0 max-sm:translate-x-0 max-sm:w-full max-sm:border-x-0 max-sm:border-b-0">
+                    <DialogHeader className="text-left flex-shrink-0">
                         <DialogTitle>Edit Address</DialogTitle>
                         <DialogDescription>
                             Update your delivery details.
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="grid gap-4 py-4 max-h-[60vh] overflow-y-auto px-1">
+                    <div className="grid gap-4 py-4 flex-1 overflow-y-auto px-1">
                         <div className="grid gap-2">
                             <Label>Pin Location on Map</Label>
                             <MapPicker

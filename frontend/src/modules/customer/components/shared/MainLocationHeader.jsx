@@ -217,9 +217,12 @@ const MainLocationHeader = ({
     <>
       <div
         className={cn(
-          "fixed top-0 left-0 right-0 z-200",
+          "fixed left-0 right-0 z-200 transition-[top] duration-200",
           isProductDetailOpen && "hidden md:block",
-        )}>
+        )}
+        style={{
+          top: "var(--app-banner-height, 0px)",
+        }}>
         <motion.div
           initial={false}
           style={{

@@ -22,7 +22,8 @@ const VariantSelectorSheet = ({ product, isOpen, onClose, defaultVariantSku = nu
             if (defaultVariantSku && product.variants.find(v => (v.sku || v.name) === defaultVariantSku)) {
                 setSelectedVariantSku(defaultVariantSku);
             } else if (!selectedVariantSku || !product.variants.find(v => (v.sku || v.name) === selectedVariantSku)) {
-                 setSelectedVariantSku(product.variants[0].sku || product.variants[0].name);
+                 const firstInStock = product.variants.find(v => v.stock === undefined || Number(v.stock) > 0) || product.variants[0];
+                 setSelectedVariantSku(firstInStock.sku || firstInStock.name);
             }
         }
     }, [isOpen, product, defaultVariantSku]);
@@ -136,6 +137,7 @@ const VariantSelectorSheet = ({ product, isOpen, onClose, defaultVariantSku = nu
                                     const effective = sale > 0 && sale < mrp ? sale : mrp;
                                     const discountPercent = mrp > effective ? Math.round(((mrp - effective) / mrp) * 100) : 0;
                                     const cItem = getCartItemForVariant(variant);
+                                    const isVariantOutOfStock = Boolean(product.isOutOfStock) || (variant.stock !== undefined && Number(variant.stock) <= 0);
 
                                     return (
                                         <div
@@ -143,6 +145,7 @@ const VariantSelectorSheet = ({ product, isOpen, onClose, defaultVariantSku = nu
                                             onClick={() => setSelectedVariantSku(variant.sku || variant.name)}
                                             className={cn(
                                                 "relative p-3 rounded-2xl border-[2px] transition-all cursor-pointer flex flex-col justify-between min-h-[120px]",
+                                                isVariantOutOfStock && "opacity-65 bg-slate-50",
                                                 isSelected
                                                     ? "border-primary bg-primary/5 shadow-sm"
                                                     : "border-gray-100 bg-white hover:border-gray-200"
@@ -150,7 +153,11 @@ const VariantSelectorSheet = ({ product, isOpen, onClose, defaultVariantSku = nu
                                         >
                                             <div className="flex flex-col gap-1">
                                                 <span className="font-bold text-slate-800 text-sm">{variant.name}</span>
-                                                {discountPercent > 0 ? (
+                                                {isVariantOutOfStock ? (
+                                                    <span className="text-[10px] font-bold text-rose-600 uppercase tracking-wide">
+                                                        Out of Stock
+                                                    </span>
+                                                ) : discountPercent > 0 ? (
                                                     <span className="text-[11px] font-[900] text-emerald-600 uppercase tracking-wide">
                                                         {discountPercent}% OFF
                                                     </span>
@@ -217,6 +224,7 @@ const VariantSelectorSheet = ({ product, isOpen, onClose, defaultVariantSku = nu
                                 const sale = Number(selectedVariant?.salePrice || 0);
                                 const effective = sale > 0 && sale < mrp ? sale : mrp;
                                 const discountPercent = mrp > effective ? Math.round(((mrp - effective) / mrp) * 100) : 0;
+                                const isSelectedOutOfStock = Boolean(product.isOutOfStock) || (selectedVariant?.stock !== undefined && Number(selectedVariant.stock) <= 0);
                                 
                                 return (
                                     <div className="flex items-end justify-between pt-3">
@@ -236,7 +244,15 @@ const VariantSelectorSheet = ({ product, isOpen, onClose, defaultVariantSku = nu
                                         </div>
                                         
                                         <div className="flex-shrink-0 min-w-[120px]">
-                                            {!selectedCartItem || selectedCartItem.quantity === 0 ? (
+                                            {(!selectedCartItem || selectedCartItem.quantity === 0) && isSelectedOutOfStock ? (
+                                                <button
+                                                    type="button"
+                                                    disabled
+                                                    className="w-full bg-slate-100 text-slate-400 border border-slate-200 py-2.5 px-4 rounded-xl font-bold text-xs uppercase tracking-wider cursor-not-allowed flex items-center justify-center"
+                                                >
+                                                    Out of Stock
+                                                </button>
+                                            ) : !selectedCartItem || selectedCartItem.quantity === 0 ? (
                                                 <button
                                                     onClick={(e) => handleAddToCart(e, selectedVariant)}
                                                     className="w-full bg-[#0052FF] hover:bg-blue-700 active:scale-[0.98] text-white py-2.5 px-4 rounded-xl font-bold transition-all shadow-md shadow-blue-500/20 text-sm flex items-center justify-center gap-1.5"
