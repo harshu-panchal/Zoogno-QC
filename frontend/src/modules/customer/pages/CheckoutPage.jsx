@@ -188,6 +188,7 @@ const CheckoutPage = () => {
   const [locationUnavailableMessage, setLocationUnavailableMessage] = useState("");
   const postOrderNavigateRef = useRef(null);
   const previewDebounceRef = useRef(null);
+  const celebratedAutoOfferRef = useRef(null);
   const [currentAddress, setCurrentAddress] = useState({
     type: "Home",
     name: "",
@@ -758,13 +759,15 @@ const CheckoutPage = () => {
         });
         setIsCouponModalOpen(false);
 
-        // Creative celebration with sky shot confetti fireworks
-        setAppliedOfferCelebration({
-          code: coupon.code,
-          discountAmount: discountVal,
-          discountType: coupon.discountType,
-          description: coupon.description,
-        });
+        // Creative celebration with sky shot confetti fireworks (after Dialog closes cleanly)
+        setTimeout(() => {
+          setAppliedOfferCelebration({
+            code: coupon.code,
+            discountAmount: discountVal,
+            discountType: coupon.discountType,
+            description: coupon.description,
+          });
+        }, 150);
         showToast(`Coupon ${coupon.code} applied!`, "success");
       } else {
         showToast(res.data.message || "Unable to apply coupon", "error");
@@ -805,13 +808,15 @@ const CheckoutPage = () => {
         });
         setIsCouponModalOpen(false);
 
-        // Creative celebration with sky shot confetti fireworks
-        setAppliedOfferCelebration({
-          code: manualCode.trim(),
-          discountAmount: discountVal,
-          discountType: data?.discountType,
-          description: data?.description || "Coupon code successfully applied to your order!",
-        });
+        // Creative celebration with sky shot confetti fireworks (after Dialog closes cleanly)
+        setTimeout(() => {
+          setAppliedOfferCelebration({
+            code: manualCode.trim(),
+            discountAmount: discountVal,
+            discountType: data?.discountType,
+            description: data?.description || "Coupon code successfully applied to your order!",
+          });
+        }, 150);
         showToast(`Coupon ${manualCode.trim()} applied!`, "success");
       } else {
         showToast(res.data.message || "Invalid coupon", "error");
@@ -947,6 +952,30 @@ const CheckoutPage = () => {
     currentLocation,
     selectedCoupon,
   ]);
+
+  // Show celebration modal once when an automatic Store Offer (BestOffer) applies
+  useEffect(() => {
+    const offerDiscount = Number(pricingPreview?.offerDiscount || 0);
+    if (offerDiscount <= 0) {
+      celebratedAutoOfferRef.current = null;
+      return;
+    }
+
+    const snap = pricingPreview?.offerSnapshot;
+    const offerKey = `${snap?.offerId || "store"}:${offerDiscount}`;
+    if (celebratedAutoOfferRef.current === offerKey) return;
+    celebratedAutoOfferRef.current = offerKey;
+
+    const offerLabel = snap?.offerText || "STORE OFFER";
+    setAppliedOfferCelebration({
+      code: offerLabel,
+      discountAmount: offerDiscount,
+      discountType: snap?.discountType,
+      description: snap?.offerText
+        ? `Store Offer (${snap.offerText}) automatically applied to your order!`
+        : "Store Offer automatically applied to your order!",
+    });
+  }, [pricingPreview?.offerDiscount, pricingPreview?.offerSnapshot]);
 
   // Recommended products — only re-fetches when the set of product IDs changes
   useEffect(() => {
