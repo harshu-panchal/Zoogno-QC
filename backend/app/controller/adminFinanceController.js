@@ -32,6 +32,7 @@ import {
 import {
   listGstTransactions,
   generateSellerSalesGstCsv,
+  generateSellerTcsCsv,
   generateZoognoServiceInvoiceCsv,
   generateSellerCommissionCsv,
   generateZoognoCommissionSummaryCsv,
@@ -522,6 +523,7 @@ export const downloadGstReportController = async (req, res) => {
 
     const generators = {
       seller_sales: { fn: generateSellerSalesGstCsv, name: "Seller_Sales_GST" },
+      seller_tcs: { fn: generateSellerTcsCsv, name: "Seller_Wise_TCS" },
       documents_issued: { fn: generateDocumentsIssuedCsv, name: "Documents_Issued" },
       service_invoice: { fn: generateZoognoServiceInvoiceCsv, name: "Zoogno_Service_Invoices" },
       commission: { fn: generateSellerCommissionCsv, name: "Seller_Commission" },

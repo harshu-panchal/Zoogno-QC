@@ -300,9 +300,12 @@ const Orders = () => {
             const formattedOrders = (rawOrders || []).map(order => {
                 const bd = order.paymentBreakdown || order.pricing || {};
                 const productSubtotal = Number(bd.productSubtotal || order.items?.reduce((s, i) => s + (Number(i.price || 0) * Number(i.quantity || 1)), 0) || 0);
-                const sellerDiscount = Number(bd.sellerFundedDiscount || bd.offerDiscount || 0);
+                // Only the seller-funded part: a platform-funded offer does not reduce the payout.
+                const sellerDiscount = Number(bd.sellerFundedDiscount || 0);
+                const commissionGst = Number(bd.commissionGstAmount || 0);
+                const tcs = Number(bd.tcsAmount || 0);
                 const commission = Number(bd.adminProductCommissionTotal || 0);
-                const sellerPayout = Number(bd.sellerPayoutTotal || (productSubtotal - sellerDiscount - commission) || 0);
+                const sellerPayout = Number(bd.sellerPayoutTotal || (productSubtotal - sellerDiscount - commission - commissionGst - tcs) || 0);
 
                 return {
                     id: order.orderId,
@@ -350,6 +353,9 @@ const Orders = () => {
                         itemTotal: productSubtotal,
                         sellerDiscount,
                         commission,
+                        commissionGst,
+                        tcs,
+                        tcsRate: Number(bd.tcsRate || 0),
                         sellerPayout,
                         tax: order.pricing?.taxTotal || 0,
                         grandTotal: Number(bd.grandTotal || order.pricing?.total || 0),
@@ -1650,6 +1656,18 @@ const Orders = () => {
                                                             <div className="flex justify-between text-xs text-slate-500">
                                                                 <span className="font-bold">Platform Commission</span>
                                                                 <span className="font-black">-₹{Number(selectedOrder.bill.commission).toFixed(2)}</span>
+                                                            </div>
+                                                        )}
+                                                        {Number(selectedOrder.bill?.commissionGst || 0) > 0 && (
+                                                            <div className="flex justify-between text-xs text-slate-500">
+                                                                <span className="font-bold">GST on Commission (18%)</span>
+                                                                <span className="font-black">-₹{Number(selectedOrder.bill.commissionGst).toFixed(2)}</span>
+                                                            </div>
+                                                        )}
+                                                        {Number(selectedOrder.bill?.tcs || 0) > 0 && (
+                                                            <div className="flex justify-between text-xs text-slate-500">
+                                                                <span className="font-bold">GST TCS ({selectedOrder.bill.tcsRate}%)</span>
+                                                                <span className="font-black">-₹{Number(selectedOrder.bill.tcs).toFixed(2)}</span>
                                                             </div>
                                                         )}
                                                         <div className="h-px bg-primary/10 my-2" />

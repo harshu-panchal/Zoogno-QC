@@ -45,6 +45,7 @@ import {
     updatePlatformSettings,
     deleteSeller,
     forceToggleStoreStatus,
+    updateSellerTaxTreatment,
     updateSellerStorefrontImage
 } from "../controller/adminController.js";
 import {
@@ -219,6 +220,7 @@ router.patch("/sellers/approve/:id", verifyToken, allowRoles("admin"), approveSe
 router.delete("/sellers/reject/:id", verifyToken, allowRoles("admin"), rejectSellerApplication);
 router.delete("/sellers/:id", verifyToken, allowRoles("admin"), deleteSeller);
 router.patch("/sellers/:id/store-status", verifyToken, allowRoles("admin"), forceToggleStoreStatus);
+router.patch("/sellers/:id/tax-treatment", verifyToken, allowRoles("admin"), updateSellerTaxTreatment);
 router.patch("/sellers/:id/storefront-image", verifyToken, allowRoles("admin"), upload.single("storefrontImage"), updateSellerStorefrontImage);
 
 router.get(

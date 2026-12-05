@@ -35,7 +35,7 @@ const FIELD_GROUPS = [
           { value: "NORMAL_SUPPLY", label: "Normal Supply (No TCS, seller pays own GST)" },
         ],
       },
-      { key: "tcsRate", label: "TCS Rate (%)", placeholder: "1", type: "number", min: 0, max: 100, step: 0.01 },
+      { key: "tcsRate", label: "TCS Rate (%) - legal maximum 0.5", placeholder: "0.5", type: "number", min: 0, max: 0.5, step: 0.01 },
     ],
   },
   {

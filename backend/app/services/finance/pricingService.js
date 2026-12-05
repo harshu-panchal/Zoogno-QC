@@ -19,6 +19,8 @@ import {
   roundCurrency,
 } from "../../utils/money.js";
 import { getOrCreateFinanceSettings } from "./financeSettingsService.js";
+import { computeCommissionGstAmount } from "../../utils/commissionGst.js";
+import { computeSellerTcs } from "../../utils/sellerTcs.js";
 
 function toObjectIdString(value) {
   if (!value) return "";
@@ -358,7 +360,7 @@ export async function hydrateOrderItems(
     .filter(Boolean);
 
   const productQuery = Product.find({ _id: { $in: productIds } })
-    .select("_id name salePrice price mainImage headerId categoryId subcategoryId sellerId status approvalStatus variants hsnCode upcNumber stock isOutOfStock")
+    .select("_id name salePrice price mainImage headerId categoryId subcategoryId sellerId status approvalStatus variants hsnCode gstRate upcNumber stock isOutOfStock")
     .lean();
   if (session) productQuery.session(session);
   const products = await productQuery;
@@ -434,7 +436,7 @@ export async function hydrateOrderItems(
       variantSku: rawVariantSku || "",
       variantName: resolvedVariant ? String(resolvedVariant?.name || "").trim() : "",
       hsnCode: product.hsnCode,
-      gstRate: product.gstRate,
+      productGstRate: product.gstRate,
       upcNumber: product.upcNumber,
     };
   });
@@ -451,6 +453,7 @@ export async function generateOrderPaymentBreakdown({
   platformFundedOfferDiscount = null,
   platformFundedCouponDiscount = null,
   commissionBase = "discounted",
+  sellerTaxProfile = null,
   offerSnapshot = null,
   couponSnapshot = null,
   tipTotal = 0,
@@ -612,8 +615,24 @@ export async function generateOrderPaymentBreakdown({
     };
   });
 
+  // The seller bears the GST on the commission, the GST TCS and any discount they fund. Netted
+  // here, when the amount is frozen on the order, because settlement must never rewrite it.
+  const commissionGstAmount = computeCommissionGstAmount(adminProductCommissionTotal);
+  const tcs = computeSellerTcs({
+    lineItems: lineItems.map((line, idx) => ({
+      itemSubtotal: line.itemSubtotal,
+      gstRate: normalizedItems[idx].productGstRate,
+      hsnCode: normalizedItems[idx].hsnCode,
+    })),
+    seller: sellerTaxProfile,
+    gstConfig: effectiveSettings.gstConfig,
+    sellerFundedDiscount: resolvedSellerFunded,
+  });
+  // Frozen per line, for the GSTR records and for reversing TCS on a partial return.
+  lineItems.forEach((line, idx) => Object.assign(line, tcs.lines[idx]));
+  const { tcsRate, tcsAmount, tcsTaxableValue, tcsExclusionReason } = tcs;
   const sellerPayoutTotal = roundCurrency(
-    Math.max(0, sellerPayoutBeforeOffer - resolvedSellerFunded),
+    Math.max(0, sellerPayoutBeforeOffer - resolvedSellerFunded - commissionGstAmount - tcsAmount),
   );
 
   let handlingFeeCharged = 0;
@@ -747,6 +766,11 @@ export async function generateOrderPaymentBreakdown({
     grandTotal,
     sellerPayoutTotal,
     adminProductCommissionTotal,
+    commissionGstAmount,
+    tcsRate,
+    tcsAmount,
+    tcsTaxableValue,
+    tcsExclusionReason,
     riderPayoutBase: rider.riderPayoutBase,
     riderPayoutDistance: rider.riderPayoutDistance,
     riderPayoutBonus: rider.riderPayoutBonus,

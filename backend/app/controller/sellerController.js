@@ -23,6 +23,7 @@ import {
 } from "../services/sellerVerificationService.js";
 import {
   generateSellerSalesGstCsv,
+  generateSellerTcsCsv,
   generateSellerCommissionCsv,
   generateSettlementReportCsv,
   generateDocumentsIssuedCsv,
@@ -479,6 +480,7 @@ export const verifyBankUpdateOtp = async (req, res) => {
 // platform-wide reconciliation working) stay admin-only.
 const SELLER_GST_REPORT_GENERATORS = {
   seller_sales: { fn: generateSellerSalesGstCsv, name: "My_Sales_GST" },
+  seller_tcs: { fn: generateSellerTcsCsv, name: "My_TCS" },
   documents_issued: { fn: generateDocumentsIssuedCsv, name: "My_Documents_Issued" },
   commission: { fn: generateSellerCommissionCsv, name: "Commission_Invoice_GST" },
   settlement: { fn: generateSettlementReportCsv, name: "Settlement_Report" },

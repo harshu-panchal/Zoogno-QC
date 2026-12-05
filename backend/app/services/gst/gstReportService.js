@@ -132,6 +132,76 @@ function buildHsnSummaryCsv(txns) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// SELLER-WISE TCS (Section 52) - per seller and tax period, net of returns
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SELLER_TCS_FIELDS = [
+  ["taxPeriod", "Tax_Period"], ["sellerId", "Seller_ID"], ["sellerName", "Seller_Name"],
+  ["sellerGstin", "Seller_GSTIN"], ["orders", "Orders"],
+  ["grossTaxableValue", "Gross_Taxable_Supplies"], ["returnedTaxableValue", "Returns_Taxable_Value"],
+  ["netTaxableValue", "Net_Taxable_Value"], ["tcsIgst", "TCS_IGST"], ["tcsCgst", "TCS_CGST"],
+  ["tcsSgst", "TCS_SGST"], ["tcsTotal", "TCS_Total"],
+];
+
+export async function getSellerTcsRows(params = {}) {
+  const filter = buildGstFilter(params);
+  delete filter.txnType;
+  filter.$or = [
+    { txnType: "SELLER_PRODUCT_SALE", tcsTaxableValue: { $gt: 0 } },
+    { txnType: "CREDIT_NOTE", tcsReversedTaxableValue: { $gt: 0 } },
+  ];
+
+  const txns = await GstTransaction.find(filter).sort({ taxPeriodDate: 1 }).lean();
+  const groups = new Map();
+  for (const t of txns) {
+    const key = `${t.taxPeriod}|${t.sellerId}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        taxPeriod: t.taxPeriod, sellerId: String(t.sellerId), sellerName: t.sellerName || "",
+        sellerGstin: t.sellerGstin || "", orderIds: new Set(), grossTaxableValue: 0,
+        returnedTaxableValue: 0, tcsIgst: 0, tcsCgst: 0, tcsSgst: 0,
+      });
+    }
+    const group = groups.get(key);
+    const isReturn = t.txnType === "CREDIT_NOTE";
+    if (isReturn) {
+      group.returnedTaxableValue += Number(t.tcsReversedTaxableValue || 0);
+    } else {
+      group.orderIds.add(String(t.orderId));
+      group.grossTaxableValue += Number(t.tcsTaxableValue || 0);
+    }
+    const tcs = isReturn ? -Number(t.tcsReversedAmount || 0) : Number(t.tcsAmount || 0);
+    if (t.isInterState) {
+      group.tcsIgst += tcs;
+    } else {
+      group.tcsCgst += tcs / 2;
+      group.tcsSgst += tcs / 2;
+    }
+  }
+
+  const money = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+  return [...groups.values()].map(({ orderIds, ...group }) => ({
+    ...group,
+    orders: orderIds.size,
+    grossTaxableValue: money(group.grossTaxableValue),
+    returnedTaxableValue: money(group.returnedTaxableValue),
+    netTaxableValue: money(group.grossTaxableValue - group.returnedTaxableValue),
+    tcsIgst: money(group.tcsIgst),
+    tcsCgst: money(group.tcsCgst),
+    tcsSgst: money(group.tcsSgst),
+    tcsTotal: money(group.tcsIgst + group.tcsCgst + group.tcsSgst),
+  }));
+}
+
+export async function generateSellerTcsCsv(params = {}) {
+  const rows = await getSellerTcsRows(params);
+  return buildCsv(
+    SELLER_TCS_FIELDS.map(([, header]) => header),
+    rows.map((row) => SELLER_TCS_FIELDS.map(([key]) => row[key])),
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // 1. SELLER_SALES_GST.csv
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1438,6 +1508,12 @@ export async function generateGstReportJson(reportType, params = {}) {
   if (reportType === "seller_commission_summary") {
     const { sellers, grandTotals } = await jsonCommissionSummary(params, { perSellerTotal: true });
     return { reportType, generatedAt, sellers, grandTotals };
+  }
+
+  if (reportType === "seller_tcs") {
+    const rows = await getSellerTcsRows(params);
+    const fields = SELLER_TCS_FIELDS.map(([key, label]) => ({ key, label }));
+    return { reportType, generatedAt, fields, totals: sumNumericFields(rows), rows };
   }
 
   const flat = await jsonRowsForFlatReport(reportType, params);

@@ -27,6 +27,13 @@ const FY_OPTIONS = (() => {
 
 const REPORT_TYPES = [
   {
+    id: "seller_tcs",
+    label: "Seller-wise TCS (Section 52)",
+    desc: "TCS withheld per seller and month, net of returns, split IGST/CGST/SGST",
+    color: "#b45309",
+    icon: "🧾",
+  },
+  {
     id: "seller_sales",
     label: "Seller Sales GST",
     desc: "Seller product sales with HSN, taxable value, IGST/CGST/SGST, TCS",

@@ -192,10 +192,6 @@ async function buildSellerProductSaleDocs(ctx) {
   const items = order.items || [];
   if (items.length === 0) return [];
 
-  // For Section 52: seller is the supplier.
-  // We capture seller's invoice. TCS collected by Zoogno.
-  const isSec52 = ctx.sellerEcoMechanism === "SECTION_52_TCS";
-
   // The seller's sale belongs to the period of its INVOICE date (time of supply, CGST s.12(2)),
   // not the delivery date - otherwise an order dispatched on 31 Jan and delivered on 1 Feb
   // would report in February against a January-dated invoice and fail to reconcile with the
@@ -222,11 +218,12 @@ async function buildSellerProductSaleDocs(ctx) {
       customerGstin: ctx.customerGstin,
     });
 
-    // TCS only applicable for Section 52 on registered/unregistered sellers
-    const tcsApplicable = isSec52 && gstConfig.tcsRate > 0;
-    const tcsAmount = tcsApplicable
-      ? roundCurrency((taxableValue * gstConfig.tcsRate) / 100)
-      : 0;
+    // TCS is what was actually withheld when the order was priced (utils/sellerTcs.js). Orders
+    // priced before that existed had nothing withheld, so they record none.
+    const frozenTcs = ctx.breakdown?.lineItems?.[i] || {};
+    const tcsAmount = roundCurrency(frozenTcs.tcsAmount || 0);
+    const tcsTaxableValue = roundCurrency(frozenTcs.tcsTaxableValue || 0);
+    const tcsApplicable = tcsTaxableValue > 0;
 
     docs.push({
       gstTxnId,
@@ -289,8 +286,9 @@ async function buildSellerProductSaleDocs(ctx) {
 
       // TCS
       tcsApplicable,
-      tcsRate: tcsApplicable ? gstConfig.tcsRate : 0,
+      tcsRate: tcsApplicable ? ctx.breakdown.tcsRate : 0,
       tcsAmount,
+      tcsTaxableValue,
       tcsGstin: tcsApplicable ? (gstConfig.tcsGstin || gstConfig.zoognoGstin) : null,
 
       // Settlement
@@ -661,6 +659,9 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
       cessAmount: 0,
 
       tcsApplicable: false,
+      // Returned goods reduce the net supplies TCS is reported on. Kept in separate fields so
+      // existing totals that add up tcsAmount are not inflated by adjustments.
+      ...tcsReversalFor(orig, line.quantity),
 
       settlementStatus: "NOT_APPLICABLE",
       generatedBy: "SYSTEM",
@@ -671,6 +672,16 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
     await GstTransaction.insertMany(docs, session ? { session } : {});
   }
   return { note, created };
+}
+
+function tcsReversalFor(original, returnedQuantity) {
+  if (!original.tcsTaxableValue || !original.quantity) return {};
+  const ratio = Math.min(1, Number(returnedQuantity || 0) / original.quantity);
+  return {
+    tcsRate: original.tcsRate,
+    tcsReversedTaxableValue: roundCurrency(original.tcsTaxableValue * ratio),
+    tcsReversedAmount: roundCurrency(original.tcsAmount * ratio),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

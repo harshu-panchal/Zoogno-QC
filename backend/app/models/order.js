@@ -299,10 +299,14 @@ const orderSchema = new mongoose.Schema(
       grandTotal: { type: Number, default: 0 },
       sellerPayoutTotal: { type: Number, default: 0 },
       adminProductCommissionTotal: { type: Number, default: 0 },
-      // 18% GST on adminProductCommissionTotal (see COMMISSION_GST_RATE_PERCENT), deducted
-      // from the seller's payout at settlement time. Already netted out of
-      // sellerPayoutTotal above once settlement has run; kept here for audit/visibility.
+      // 18% GST on adminProductCommissionTotal (see COMMISSION_GST_RATE_PERCENT), already
+      // netted out of sellerPayoutTotal when the order is placed; kept for audit/visibility.
       commissionGstAmount: { type: Number, default: 0 },
+      // GST TCS (s.52) withheld from sellerPayoutTotal, with the rate used.
+      tcsRate: { type: Number, default: 0 },
+      tcsAmount: { type: Number, default: 0 },
+      tcsTaxableValue: { type: Number, default: 0 },
+      tcsExclusionReason: { type: String, default: null },
       riderPayoutBase: { type: Number, default: 0 },
       riderPayoutDistance: { type: Number, default: 0 },
       riderPayoutBonus: { type: Number, default: 0 },

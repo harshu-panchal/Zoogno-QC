@@ -359,7 +359,7 @@ const settingSchema = new mongoose.Schema(
             },
 
             // --- TCS (Section 52) rate ---
-            tcsRate: { type: Number, default: 1, min: 0, max: 100 }, // 1% default
+            tcsRate: { type: Number, default: 0.5, min: 0, max: 100 }, // capped at the statutory 0.5%
 
             // --- Platform Fee service config ---
             platformFeeSac: { type: String, trim: true, default: "998599" },

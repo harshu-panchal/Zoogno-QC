@@ -128,6 +128,10 @@ function buildAggregateBreakdown(sellerBreakdowns = []) {
     grandTotal: sumField(sellerBreakdowns, "grandTotal"),
     sellerPayoutTotal: sumField(sellerBreakdowns, "sellerPayoutTotal"),
     adminProductCommissionTotal: sumField(sellerBreakdowns, "adminProductCommissionTotal"),
+    commissionGstAmount: sumField(sellerBreakdowns, "commissionGstAmount"),
+    tcsRate: Math.max(0, ...sellerBreakdowns.map((row) => Number(row?.tcsRate || 0))),
+    tcsAmount: sumField(sellerBreakdowns, "tcsAmount"),
+    tcsTaxableValue: sumField(sellerBreakdowns, "tcsTaxableValue"),
     riderPayoutBase: sumField(sellerBreakdowns, "riderPayoutBase"),
     riderPayoutDistance: sumField(sellerBreakdowns, "riderPayoutDistance"),
     riderPayoutBonus: sumField(sellerBreakdowns, "riderPayoutBonus"),
@@ -461,6 +465,10 @@ export async function buildCheckoutPricingSnapshot({
     let platformOfferVal = offerRes.platformFundedOfferDiscount;
     let offerSnapshotVal = offerRes.offerSnapshot;
 
+    const sellerTaxQuery = Seller.findById(sellerId).select("gstStatus gstin ecoTaxMechanism").lean();
+    if (session) sellerTaxQuery.session(session);
+    const sellerTaxProfile = await sellerTaxQuery;
+
     const buildBreakdownFor = (od, sf, po) =>
       generateOrderPaymentBreakdown({
         preHydratedItems: sellerItems,
@@ -471,6 +479,7 @@ export async function buildCheckoutPricingSnapshot({
         platformFundedOfferDiscount: po,
         platformFundedCouponDiscount: sellerCouponDiscount,
         commissionBase,
+        sellerTaxProfile,
         offerSnapshot: od > 0 ? offerSnapshotVal : null,
         couponSnapshot:
           sellerCouponDiscount > 0 && couponMeta
@@ -484,15 +493,23 @@ export async function buildCheckoutPricingSnapshot({
 
     // Seller payout floor safety net: sellerPayoutTotal >= minSellerPayoutPct% of productSubtotal
     const minAllowedSellerPayout = round2((breakdown.productSubtotal * minSellerPayoutPct) / 100);
+    // The floor limits how far the seller's own discount can cut into their payout; statutory
+    // deductions (GST on commission, TCS) are not part of that, so they are added back.
+    const payoutBeforeTax = (bd) =>
+      round2(
+        Number(bd.sellerPayoutTotal || 0) +
+          Number(bd.commissionGstAmount || 0) +
+          Number(bd.tcsAmount || 0),
+      );
     let floorAttempts = 0;
     while (
       floorAttempts < 5 &&
       offerRes.applied &&
       sellerFundedVal > 0 &&
-      breakdown.sellerPayoutTotal < minAllowedSellerPayout
+      payoutBeforeTax(breakdown) < minAllowedSellerPayout
     ) {
       floorAttempts += 1;
-      const shortfall = round2(minAllowedSellerPayout - breakdown.sellerPayoutTotal);
+      const shortfall = round2(minAllowedSellerPayout - payoutBeforeTax(breakdown));
       const discBase = Math.max(1, Number(breakdown.productSubtotal || 0) - offerDiscountVal);
       const effectiveCommRate =
         commissionBase === "discounted"
@@ -518,6 +535,7 @@ export async function buildCheckoutPricingSnapshot({
       sellerId,
       distanceKm,
       items: sellerItems,
+      sellerTaxProfile,
       breakdown: {
         ...breakdown,
         sellerId,
@@ -622,6 +640,7 @@ export async function buildCheckoutPricingSnapshot({
           platformFundedOfferDiscount: cappedPlatformOffer,
           platformFundedCouponDiscount: cappedPlatformCoupon,
           commissionBase,
+          sellerTaxProfile: entry.sellerTaxProfile,
           offerSnapshot: cappedOfferDiscount > 0 ? bd.offerSnapshot : null,
           couponSnapshot:
             cappedPlatformCoupon > 0 && bd.couponSnapshot
@@ -633,6 +652,9 @@ export async function buildCheckoutPricingSnapshot({
         bd.lineItems = recomputed.lineItems;
         bd.adminProductCommissionTotal = recomputed.adminProductCommissionTotal;
         bd.sellerPayoutTotal = recomputed.sellerPayoutTotal;
+        bd.commissionGstAmount = recomputed.commissionGstAmount;
+        bd.tcsAmount = recomputed.tcsAmount;
+        bd.tcsTaxableValue = recomputed.tcsTaxableValue;
         bd.offerDiscount = cappedOfferDiscount;
         bd.offerSnapshot = recomputed.offerSnapshot;
       } else {

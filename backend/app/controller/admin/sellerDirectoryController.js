@@ -171,3 +171,24 @@ export const updateSellerStorefrontImage = async (req, res) => {
     return handleResponse(res, 500, error.message);
   }
 };
+
+const TAX_TREATMENTS = ["SECTION_52_TCS", "SECTION_9_5", "NORMAL_SUPPLY", "NOT_APPLICABLE"];
+
+/* Decides whether GST TCS is withheld from this seller. Applies to orders placed afterwards. */
+export const updateSellerTaxTreatment = async (req, res) => {
+  try {
+    const { ecoTaxMechanism } = req.body;
+    if (!TAX_TREATMENTS.includes(ecoTaxMechanism)) {
+      return handleResponse(res, 400, "Invalid GST treatment");
+    }
+    const seller = await Seller.findByIdAndUpdate(
+      req.params.id,
+      { ecoTaxMechanism },
+      { new: true, runValidators: true },
+    ).select("_id ecoTaxMechanism");
+    if (!seller) return handleResponse(res, 404, "Seller not found");
+    return handleResponse(res, 200, "GST treatment updated", seller);
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};

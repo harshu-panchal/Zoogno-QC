@@ -56,7 +56,7 @@ export function normalizeGstConfig(raw = {}, setting = {}) {
     tcsStateName: raw.tcsStateName || "",
 
     defaultEcoTaxMechanism: raw.defaultEcoTaxMechanism || "SECTION_52_TCS",
-    tcsRate: raw.tcsRate ?? 1,
+    tcsRate: raw.tcsRate ?? 0.5,
 
     platformFeeSac: raw.platformFeeSac || "998599",
     platformFeeGstRate: raw.platformFeeGstRate ?? 18,

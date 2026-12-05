@@ -11,6 +11,8 @@ import { handleResponse } from "../utils/helper.js";
 import { getOrCreateFinanceSettings } from "../services/finance/financeSettingsService.js";
 import { computeCommissionGstAmount } from "../services/finance/orderFinanceService.js";
 import getPagination from "../utils/pagination.js";
+import { computeSellerTcs } from "../utils/sellerTcs.js";
+import Seller from "../models/seller.js";
 import {
   parseCustomerCoordinates,
   getNearbySellerIdsForCustomer,
@@ -1407,7 +1409,7 @@ export const rejectProduct = async (req, res) => {
 ================================ */
 export const getSettlementPreview = async (req, res) => {
   try {
-    const { price, salePrice, headerId, categoryId, subcategoryId } = req.body;
+    const { price, salePrice, headerId, categoryId, subcategoryId, gstRate, hsnCode } = req.body;
     const effectivePrice = Number(salePrice) > 0 ? Number(salePrice) : Number(price);
 
     if (!effectivePrice || effectivePrice <= 0) {
@@ -1469,9 +1471,16 @@ export const getSettlementPreview = async (req, res) => {
        ? commissionConfig
        : resolveCommissionConfig(category);
 
-    // Bank settlement amount is Customer Price minus commission and GST on that commission
+    const seller = await Seller.findById(req.user.id).select("gstStatus gstin ecoTaxMechanism").lean();
+    const { tcsRate, tcsAmount } = computeSellerTcs({
+      lineItems: [{ itemSubtotal: effectivePrice, gstRate: gstRate ?? 18, hsnCode }],
+      seller,
+      gstConfig: effectiveSettings.gstConfig,
+    });
+
+    // Bank settlement amount is Customer Price minus commission, GST on it and GST TCS
     const bankSettlementAmount = Number(
-      (effectivePrice - commissionFee - commissionGstAmount).toFixed(2),
+      (effectivePrice - commissionFee - commissionGstAmount - tcsAmount).toFixed(2),
     );
 
     return handleResponse(res, 200, "Settlement breakdown preview", {
@@ -1479,6 +1488,8 @@ export const getSettlementPreview = async (req, res) => {
       commissionFee,
       commissionPercentage: uiCommissionConfig.value ?? uiCommissionConfig.adminCommissionValue ?? 0,
       commissionGstAmount,
+      tcsRate,
+      tcsAmount,
       handlingFee,
       bankSettlementAmount,
     });
