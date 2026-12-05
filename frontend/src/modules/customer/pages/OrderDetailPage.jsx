@@ -11,6 +11,7 @@ import DeliveryOtpDisplay from "../components/DeliveryOtpDisplay";
 import OrderProgressTracker from "../components/order/OrderProgressTracker";
 import ReturnProgressTracker from "../components/order/ReturnProgressTracker";
 import { applyCloudinaryTransform } from "@/core/utils/imageUtils";
+import zoognoDeliveryPartner from "@/assets/zoogno-delivery-partner.webp";
 import { openRazorpayCheckout } from "@/shared/utils/razorpayCheckout";
 import {
   ChevronLeft,
@@ -1115,19 +1116,7 @@ const OrderDetailPage = () => {
             <div className="flex items-center gap-4">
               <div className="relative">
                 <div className="h-14 w-14 rounded-full bg-slate-50 overflow-hidden border-2 border-slate-100 shadow-sm">
-                {(order.deliveryBoy?.profileImage) ? (
-                  <img loading="lazy" src={order.deliveryBoy.profileImage}
-                    alt="Rider"
-                    className="h-full w-full object-cover"
-                    onError={(e) => { e.target.style.display = 'none'; e.target.nextSibling && (e.target.nextSibling.style.display = 'flex'); }}
-                  />
-                ) : null}
-                <div className="h-full w-full flex items-center justify-center bg-gradient-to-br from-brand-400 to-brand-600 text-white font-bold text-xl"
-                  style={{ display: order.deliveryBoy?.profileImage ? 'none' : 'flex' }}
-                >
-                  {(order.deliveryBoy?.name || "D").charAt(0).toUpperCase()}
-                </div>
-
+                  <img src={zoognoDeliveryPartner} alt="Zoogno delivery partner" className="h-full w-full object-cover" />
                 </div>
                 {(order.deliveryBoy?.averageRating > 0) && (
                   <div className="absolute -bottom-1 -right-1 bg-white text-slate-700 text-[9px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-0.5 shadow border border-slate-100">
@@ -1448,13 +1437,7 @@ const OrderDetailPage = () => {
           >
             <div className="flex items-center gap-4">
               <div className="h-16 w-16 overflow-hidden rounded-full bg-amber-100 ring-4 ring-amber-50">
-                {order.deliveryBoy?.profileImage ? (
-                  <img src={order.deliveryBoy.profileImage} alt="Delivery partner" className="h-full w-full object-cover" />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-xl font-black text-amber-700">
-                    {(order.deliveryBoy?.name || "D").charAt(0).toUpperCase()}
-                  </div>
-                )}
+                <img src={zoognoDeliveryPartner} alt="Zoogno delivery partner" className="h-full w-full object-cover" />
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Your delivery partner</p>

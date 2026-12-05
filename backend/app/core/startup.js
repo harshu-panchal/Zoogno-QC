@@ -12,6 +12,7 @@ import { getProcessRole, isComponentEnabled, validateProcessRole } from './proce
 import { isRedisEnabled, getRedisClient, waitForRedis } from '../config/redis.js';
 import { createAllIndexes } from '../services/databaseIndexManager.js';
 import { ensureInvoiceIndexes } from '../services/gst/invoiceService.js';
+import { ensureReviewIndexes } from '../services/reviewIndexService.js';
 import { startSearchIndexWorker } from '../services/searchSyncService.js';
 import Setting from '../models/setting.js';
 import { setPaymentGatewaySetting } from '../services/payment/providerRegistry.js';
@@ -265,6 +266,17 @@ async function startup() {
     } catch (error) {
       console.error(
         '[Startup] CRITICAL: invoice uniqueness indexes could not be built - duplicate-invoice protection is DEGRADED:',
+        error.message,
+      );
+    }
+
+    // Step 6c: Reviews are unique per order. The old one-per-product index has to be dropped,
+    // otherwise the database keeps rejecting the review for a repeat purchase.
+    try {
+      await ensureReviewIndexes();
+    } catch (error) {
+      console.error(
+        '[Startup] CRITICAL: review indexes could not be migrated - repeat-order reviews may be rejected:',
         error.message,
       );
     }

@@ -51,6 +51,7 @@ const PendingDeliveryBoys = () => {
                 name: r.name,
                 phone: r.phone,
                 email: r.email,
+                avatar: r.profileImage || r.documents?.profileImage || '',
                 appliedDate: new Date(r.createdAt).toLocaleDateString(),
                 location: r.currentArea || 'Unknown',
                 vehicle: r.vehicleType,

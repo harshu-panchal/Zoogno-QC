@@ -11,6 +11,8 @@ import {
 import { emitNotificationEvent } from "../modules/notifications/notification.emitter.js";
 import { NOTIFICATION_EVENTS } from "../modules/notifications/notification.constants.js";
 import logger from "./logger.js";
+import Order from "../models/order.js";
+import { WORKFLOW_STATUS } from "../constants/orderWorkflow.js";
 
 let _getIo = null;
 
@@ -211,6 +213,7 @@ export async function emitDeliveryBroadcastForSeller(sellerId, payload) {
           recipientModel: "Delivery",
           type: "order",
           "data.orderId": payload.orderId,
+          recipient: { $in: ids.map((id) => new mongoose.Types.ObjectId(id)) },
           isRead: false,
         },
         {
@@ -312,6 +315,32 @@ const BROADCAST_NOTIFICATION_TYPES = [
   "order",
   NOTIFICATION_EVENTS.NEW_DELIVERY_BROADCAST,
 ];
+
+/**
+ * Remove every still-open order offer from ONE rider's list (they reached the active-order
+ * limit). No "withdrawn" socket event: the app would hide those orders for the whole session,
+ * and the rider must be able to receive them again once a slot frees up.
+ */
+export async function clearOpenOffersForRider(deliveryId) {
+  try {
+    const filter = {
+      recipient: deliveryId,
+      recipientModel: "Delivery",
+      type: { $in: BROADCAST_NOTIFICATION_TYPES },
+    };
+    const offered = await Notification.distinct("data.orderId", filter);
+    if (!offered.length) return;
+    const open = await Order.distinct("orderId", {
+      orderId: { $in: offered },
+      workflowStatus: WORKFLOW_STATUS.DELIVERY_SEARCH,
+      deliveryBoy: null,
+    });
+    if (!open.length) return;
+    await Notification.deleteMany({ ...filter, "data.orderId": { $in: open } });
+  } catch (error) {
+    console.warn("[clearOpenOffersForRider] failed", error.message);
+  }
+}
 
 /**
  * Retract an order request from every delivery partner except the winner.

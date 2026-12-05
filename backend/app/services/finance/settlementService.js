@@ -14,6 +14,7 @@ import { sendSettlementEmail } from "../emailService.js";
 import Penalty, { PENALTY_STATUS } from "../../models/penalty.js";
 import { computeWithdrawableBalance } from "../../utils/transactionBalance.js";
 import { anyFieldMatch, andInto } from "../../utils/searchTerm.js";
+import { getRiderEarnings, getRiderSettledWithdrawals } from "./riderEarningsLedger.js";
 
 const EARNING_FIELD_BY_TYPE = {
   [BENEFICIARY_TYPE.SELLER]: "paymentBreakdown.sellerPayoutTotal",
@@ -54,12 +55,17 @@ function dateMatchStage(dateField, dateRange) {
 }
 
 /**
- * Sum of eligible order earnings for one beneficiary. Earnings always come
+ * Sum of eligible earnings for one beneficiary. Order earnings always come
  * from Order.paymentBreakdown (frozen at settlement time), never from payout
  * records — see requirement: earnings and payouts are separate concepts.
+ * Delivery partners follow their own rules (riderEarningsLedger.js); the query
+ * below is the seller's.
  */
 export async function getEligibleEarnings(beneficiaryType, beneficiaryId, dateRange = null) {
   assertBeneficiaryType(beneficiaryType);
+  if (beneficiaryType === BENEFICIARY_TYPE.DELIVERY_PARTNER) {
+    return getRiderEarnings(beneficiaryId, dateRange);
+  }
   const ownerField = OWNER_FIELD_BY_TYPE[beneficiaryType];
   const statusField = SETTLEMENT_STATUS_FIELD_BY_TYPE[beneficiaryType];
   const earningField = EARNING_FIELD_BY_TYPE[beneficiaryType];
@@ -101,7 +107,12 @@ export async function getTotalPaid(beneficiaryType, beneficiaryId, dateRange = n
     { $group: { _id: null, total: { $sum: "$amount" } } },
   ]);
 
-  return roundCurrency(result?.total || 0);
+  const withdrawn =
+    beneficiaryType === BENEFICIARY_TYPE.DELIVERY_PARTNER
+      ? await getRiderSettledWithdrawals(beneficiaryId, dateRange)
+      : 0;
+
+  return roundCurrency((result?.total || 0) + withdrawn);
 }
 
 /**
@@ -193,22 +204,25 @@ export async function getRemainingPayable(beneficiaryType, beneficiaryId, sessio
   const statusField = SETTLEMENT_STATUS_FIELD_BY_TYPE[beneficiaryType];
   const earningField = EARNING_FIELD_BY_TYPE[beneficiaryType];
 
-  const now = new Date();
-  const earningsAgg = Order.aggregate([
-    {
-      $match: {
-        [ownerField]: new mongoose.Types.ObjectId(beneficiaryId),
-        [statusField]: { $in: ELIGIBLE_PAYOUT_SUBSTATUSES },
-        status: "delivered",
-        $or: [
-          { returnWindowExpiresAt: { $lte: now } },
-          { returnWindowExpiresAt: null },
-        ],
+  const isRider = beneficiaryType === BENEFICIARY_TYPE.DELIVERY_PARTNER;
+  let earningsAgg = null;
+  if (!isRider) {
+    earningsAgg = Order.aggregate([
+      {
+        $match: {
+          [ownerField]: new mongoose.Types.ObjectId(beneficiaryId),
+          [statusField]: { $in: ELIGIBLE_PAYOUT_SUBSTATUSES },
+          status: "delivered",
+          $or: [
+            { returnWindowExpiresAt: { $lte: new Date() } },
+            { returnWindowExpiresAt: null },
+          ],
+        },
       },
-    },
-    { $group: { _id: null, total: { $sum: `$${earningField}` } } },
-  ]);
-  if (session) earningsAgg.session(session);
+      { $group: { _id: null, total: { $sum: `$${earningField}` } } },
+    ]);
+    if (session) earningsAgg.session(session);
+  }
 
   const committedAgg = SettlementPayout.aggregate([
     {
@@ -222,14 +236,16 @@ export async function getRemainingPayable(beneficiaryType, beneficiaryId, sessio
   ]);
   if (session) committedAgg.session(session);
 
-  const [[earningsResult], [committedResult], penalties] = await Promise.all([
+  const riderEarned = isRider ? await getRiderEarnings(beneficiaryId, null, session) : 0;
+  const withdrawn = isRider ? await getRiderSettledWithdrawals(beneficiaryId, null, session) : 0;
+  const [sellerEarnings, [committedResult], penalties] = await Promise.all([
     earningsAgg,
     committedAgg,
     getTotalPenalties(beneficiaryType, beneficiaryId),
   ]);
 
-  const earned = roundCurrency(earningsResult?.total || 0);
-  const committed = roundCurrency(committedResult?.total || 0);
+  const earned = roundCurrency(isRider ? riderEarned : sellerEarnings?.[0]?.total || 0);
+  const committed = roundCurrency((committedResult?.total || 0) + withdrawn);
   // Penalties reduce what can still be paid out, so a payout can never include penalised money.
   return {
     earned,
@@ -508,8 +524,10 @@ export async function getAdminDashboardSummary(beneficiaryType) {
   const statusField = SETTLEMENT_STATUS_FIELD_BY_TYPE[beneficiaryType];
   const earningField = EARNING_FIELD_BY_TYPE[beneficiaryType];
 
-  const [[earningsResult], [paidResult], todayPaid, weekPaid, monthPaid, [penaltyResult]] = await Promise.all([
-    Order.aggregate([
+  const isRider = beneficiaryType === BENEFICIARY_TYPE.DELIVERY_PARTNER;
+
+  const [earningsTotal, [paidResult], todayPaid, weekPaid, monthPaid, [penaltyResult]] = await Promise.all([
+    isRider ? getRiderEarnings() : Order.aggregate([
       { $match: {
         [ownerField]: { $ne: null },
         [statusField]: { $in: ELIGIBLE_PAYOUT_SUBSTATUSES },
@@ -520,7 +538,7 @@ export async function getAdminDashboardSummary(beneficiaryType) {
         ],
       } },
       { $group: { _id: null, total: { $sum: `$${earningField}` } } },
-    ]),
+    ]).then((rows) => rows[0]?.total || 0),
     SettlementPayout.aggregate([
       { $match: { beneficiaryType, status: SETTLEMENT_PAYOUT_STATUS.PAID } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
@@ -534,8 +552,9 @@ export async function getAdminDashboardSummary(beneficiaryType) {
     ]),
   ]);
 
-  const totalEarnings = roundCurrency(earningsResult?.total || 0);
-  const totalPaid = roundCurrency(paidResult?.total || 0);
+  const totalEarnings = roundCurrency(earningsTotal || 0);
+  const withdrawn = isRider ? await getRiderSettledWithdrawals() : 0;
+  const totalPaid = roundCurrency((paidResult?.total || 0) + withdrawn);
   const totalPenalties = roundCurrency(penaltyResult?.total || 0);
 
   return {

@@ -45,6 +45,14 @@ async function findOwnedOrder(customerId, orderIdentifier) {
   return order;
 }
 
+// A review belongs to one delivered order: buying the same product again earns a new review.
+// The orderId branch covers reviews that stored only the public order number.
+function reviewsOfOrder(customerId, order) {
+  const links = [{ order: order._id }];
+  if (order.orderId) links.push({ order: null, orderId: order.orderId });
+  return { userId: customerId, $or: links };
+}
+
 function reviewableItems(order) {
   const seen = new Set();
   return (order?.items || []).filter((item) => {
@@ -59,7 +67,10 @@ export async function getOrderReviewEligibility({ customerId, orderIdentifier })
   const order = await findOwnedOrder(customerId, orderIdentifier);
   const items = reviewableItems(order);
   const productIds = items.map(productIdOf);
-  const existing = await Review.find({ userId: customerId, productId: { $in: productIds } }).lean();
+  const existing = await Review.find({
+    ...reviewsOfOrder(customerId, order),
+    productId: { $in: productIds },
+  }).lean();
   const byProduct = new Map(existing.map((review) => [String(review.productId), review]));
   const resultItems = items.map((item) => {
     const productId = productIdOf(item);
@@ -94,9 +105,9 @@ export async function submitVerifiedReview({ customerId, orderIdentifier, payloa
   if (!product || String(product.status || "active") !== "active") {
     throw serviceError("This product is no longer available for review", 409, "PRODUCT_UNAVAILABLE");
   }
-  const existing = await Review.findOne({ userId: customerId, productId }).lean();
+  const existing = await Review.findOne({ ...reviewsOfOrder(customerId, order), productId }).lean();
   if (existing) {
-    const error = serviceError("You have already reviewed this product", 409, "REVIEW_ALREADY_EXISTS");
+    const error = serviceError("You have already reviewed this product for this order", 409, "REVIEW_ALREADY_EXISTS");
     error.data = { reviewId: existing._id, status: existing.status };
     throw error;
   }
@@ -124,7 +135,7 @@ export async function submitVerifiedReview({ customerId, orderIdentifier, payloa
     });
   } catch (error) {
     if (error?.code === 11000) {
-      throw serviceError("You have already reviewed this product", 409, "REVIEW_ALREADY_EXISTS");
+      throw serviceError("You have already reviewed this product for this order", 409, "REVIEW_ALREADY_EXISTS");
     }
     throw error;
   }

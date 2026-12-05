@@ -63,6 +63,8 @@ export const deliveryApi = {
   // Settlements / Payouts (admin-recorded, read-only for delivery partners)
   getMySettlementSummary: () => axiosInstance.get("/settlements/me"),
   getMyPenalties: (params) => axiosInstance.get("/penalties/me", { params }),
+  getMyEarningHistory: (params) =>
+    axiosInstance.get("/settlements/me/earnings", { params }),
   getMySettlementHistory: (params) =>
     axiosInstance.get("/settlements/me/history", { params }),
   updateStatus: (orderId, data) =>

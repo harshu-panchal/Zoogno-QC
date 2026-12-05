@@ -78,6 +78,7 @@ import { computeReturnWindowForOrder } from "../utils/returnWindow.js";
 import logger from "../services/logger.js";
 import OrderReturnService, { broadcastReturnPickup } from "../services/order/orderReturnService.js";
 import { getTrackingState } from "../services/firebaseService.js";
+import { assertRiderHasCapacity } from "../services/riderCapacityService.js";
 
 function normalizePaymentMode(value) {
   const raw = String(value || "").trim().toUpperCase();
@@ -572,6 +573,13 @@ export const updateOrderStatus = async (req, res) => {
       }
     }
 
+    // Any other role finishing a v2 order must close its workflow too, or it stays "active"
+    // for the rider forever.
+    if (!isAdmin && order.workflowVersion >= 2) {
+      if (status === "delivered") order.workflowStatus = WORKFLOW_STATUS.DELIVERED;
+      else if (status === "cancelled") order.workflowStatus = WORKFLOW_STATUS.CANCELLED;
+    }
+
     // Legacy orders: keep rider UI step in sync with status (delivery app refresh-safe)
     if (
       isAssignedDeliveryBoy &&
@@ -1053,6 +1061,13 @@ export const acceptReturnPickup = async (req, res) => {
     }
 
     if (!order.returnDeliveryBoy) {
+      if (role === "delivery") {
+        try {
+          await assertRiderHasCapacity(userId);
+        } catch (e) {
+          return handleResponse(res, e.statusCode || 500, e.message);
+        }
+      }
       order.returnDeliveryBoy = userId;
       order.returnStatus = "return_pickup_assigned";
       await order.save();
@@ -1492,6 +1507,14 @@ export const acceptOrder = async (req, res) => {
         400,
         "Order already assigned to another delivery partner",
       );
+    }
+
+    if (role === "delivery") {
+      try {
+        await assertRiderHasCapacity(userId);
+      } catch (e) {
+        return handleResponse(res, e.statusCode || 500, e.message);
+      }
     }
 
     order.deliveryBoy = userId;

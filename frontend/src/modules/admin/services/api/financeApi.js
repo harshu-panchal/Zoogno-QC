@@ -49,6 +49,8 @@ export const adminFinanceApi = {
         axiosInstance.get(`/settlements/seller/${sellerId}`),
     getDeliverySettlementDetail: (partnerId) =>
         axiosInstance.get(`/settlements/delivery-partner/${partnerId}`),
+    getRiderEarningHistory: (partnerId, params) =>
+        axiosInstance.get(`/settlements/earnings/${partnerId}`, { params }),
     getSettlementHistory: (userId, params) =>
         axiosInstance.get(`/settlements/history/${userId}`, { params }),
     createSettlementPayout: (data) =>

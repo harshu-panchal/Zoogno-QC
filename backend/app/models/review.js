@@ -55,8 +55,8 @@ const reviewSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
-// Prevent multiple reviews from same user for same product
-reviewSchema.index({ userId: 1, productId: 1 }, { unique: true });
+// One review per product per order. A repeat purchase gets its own review.
+reviewSchema.index({ userId: 1, productId: 1, order: 1 }, { unique: true });
 
 // Supports the public product-reviews read path (filter by productId+status, sort by createdAt)
 reviewSchema.index({ productId: 1, status: 1, createdAt: -1 });

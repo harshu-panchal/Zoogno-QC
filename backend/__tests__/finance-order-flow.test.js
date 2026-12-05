@@ -292,6 +292,23 @@ describe("finance order flow", () => {
     expect(updated.settlementStatus.sellerPayout).toBe("COMPLETED");
   });
 
+  it("queues the rider payout for a rider attached after the first settlement", async () => {
+    currentOrder.status = "delivered";
+    currentOrder.financeFlags = { deliveredSettlementApplied: true, sellerSettlementCredited: true };
+    currentOrder.settlementStatus = { sellerPayout: "COMPLETED", riderPayout: "NOT_APPLICABLE" };
+
+    const updated = await settleDeliveredOrder({ _id: "order-1" });
+
+    expect(mockCreatePendingPayoutForOrder).toHaveBeenCalledTimes(1);
+    expect(updated.financeFlags.riderPayoutQueued).toBe(true);
+    expect(updated.settlementStatus.riderPayout).toBe("PENDING");
+    expect(mockTransactionFindOneAndUpdate).toHaveBeenCalledWith(
+      { reference: "DEL-ERN-ORD10001" },
+      expect.objectContaining({ $set: expect.objectContaining({ amount: 50 }) }),
+      { upsert: true },
+    );
+  });
+
   it("backfills paymentBreakdown snapshots when missing", async () => {
     currentOrder.paymentMode = "ONLINE";
     currentOrder.financeFlags = { onlinePaymentCaptured: true };

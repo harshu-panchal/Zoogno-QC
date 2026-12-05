@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import Card from "@/shared/components/ui/Card";
 import { deliveryApi } from "../../services/deliveryApi";
 import PenaltyWalletSection from "@shared/components/PenaltyWalletSection";
+import RiderEarningHistory from "@shared/components/RiderEarningHistory";
 
 const emptySummary = {
     today: { earned: 0, paid: 0, remaining: 0 },
@@ -72,7 +73,10 @@ const SettlementWallet = () => {
         }
     }, []);
 
+    const [refreshKey, setRefreshKey] = useState(0);
+
     const refreshAll = () => {
+        setRefreshKey((key) => key + 1);
         fetchSummary();
         fetchHistory(1);
     };
@@ -157,6 +161,8 @@ const SettlementWallet = () => {
                     overall={summary.overall}
                     fetchPenalties={deliveryApi.getMyPenalties}
                 />
+
+                <RiderEarningHistory fetchHistory={deliveryApi.getMyEarningHistory} refreshKey={refreshKey} />
 
                 {/* History */}
                 <div className="space-y-4 pt-2">

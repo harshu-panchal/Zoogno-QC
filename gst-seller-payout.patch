@@ -1,0 +1,1118 @@
+diff --git a/backend/__tests__/best-offer-accounting.test.js b/backend/__tests__/best-offer-accounting.test.js
+index e7f63e4..7505e2b 100644
+--- a/backend/__tests__/best-offer-accounting.test.js
++++ b/backend/__tests__/best-offer-accounting.test.js
+@@ -197,12 +197,15 @@ describe("Structured Best Offers & Discount Accounting", () => {
+ 
+     // Commission 10% of 200 = 20; logistics margin = 30 - 20 = 10; pre-discount = 30
+     // Coupon = 15 (100% platform funded) -> platformTotalEarning = 30 - 15 = 15
+-    expect(breakdown.sellerPayoutTotal).toBe(180);
++    expect(breakdown.sellerPayoutTotal).toBe(176.4); // net of 3.6 GST on commission
+     expect(breakdown.platformFundedDiscount).toBe(15);
+     expect(breakdown.platformTotalEarning).toBe(15);
+     expect(breakdown.grandTotal).toBe(215); // 200 + 30 - 15
+     expect(
+-      breakdown.sellerPayoutTotal + breakdown.riderPayoutTotal + breakdown.platformTotalEarning,
++      breakdown.sellerPayoutTotal +
++        breakdown.commissionGstAmount +
++        breakdown.riderPayoutTotal +
++        breakdown.platformTotalEarning,
+     ).toBe(breakdown.grandTotal);
+   });
+ 
+@@ -229,11 +232,14 @@ describe("Structured Best Offers & Discount Accounting", () => {
+ 
+     // Discounted price = 400 - 100 = 300; 10% commission on 300 = 30; seller payout = 300 - 30 = 270
+     expect(breakdown.adminProductCommissionTotal).toBe(30);
+-    expect(breakdown.sellerPayoutTotal).toBe(270);
++    expect(breakdown.sellerPayoutTotal).toBe(264.6); // net of 5.4 GST on commission
+     expect(breakdown.platformTotalEarning).toBe(40); // 30 comm + 10 logistics
+     expect(breakdown.grandTotal).toBe(330); // 400 + 30 delivery - 100 offer
+     expect(
+-      breakdown.sellerPayoutTotal + breakdown.riderPayoutTotal + breakdown.platformTotalEarning,
++      breakdown.sellerPayoutTotal +
++        breakdown.commissionGstAmount +
++        breakdown.riderPayoutTotal +
++        breakdown.platformTotalEarning,
+     ).toBe(breakdown.grandTotal);
+   });
+ 
+@@ -303,7 +309,7 @@ describe("Structured Best Offers & Discount Accounting", () => {
+     expect(bd.couponDiscount).toBe(15);
+     expect(bd.platformFundedDiscount).toBe(35);
+     expect(bd.platformTotalEarning).toBe(5);
+-    expect(bd.sellerPayoutTotal).toBe(290); // 400 - 30 comm - 80 sellerFunded
++    expect(bd.sellerPayoutTotal).toBe(284.6); // 400 - 30 comm - 5.4 GST - 80 sellerFunded
+     expect(bd.grandTotal).toBe(315); // 400 + 30 - 115
+   });
+ 
+@@ -350,7 +356,8 @@ describe("Structured Best Offers & Discount Accounting", () => {
+       customerId: "cust-1",
+     });
+ 
+-    expect(snapshot.aggregateBreakdown.sellerPayoutTotal).toBeGreaterThanOrEqual(120);
++    const { sellerPayoutTotal, commissionGstAmount } = snapshot.aggregateBreakdown;
++    expect(sellerPayoutTotal + commissionGstAmount).toBeGreaterThanOrEqual(120);
+     expect(snapshot.aggregateBreakdown.offerDiscount).toBeLessThan(100);
+   });
+ 
+diff --git a/backend/__tests__/commission-gst-payout.test.js b/backend/__tests__/commission-gst-payout.test.js
+new file mode 100644
+index 0000000..8c2512d
+--- /dev/null
++++ b/backend/__tests__/commission-gst-payout.test.js
+@@ -0,0 +1,104 @@
++import { describe, expect, it, jest } from "@jest/globals";
++
++jest.unstable_mockModule("../app/models/category.js", () => ({
++  default: {
++    find: () => ({
++      select: () => ({
++        lean: async () => [
++          {
++            _id: "sub-1",
++            name: "Samosa",
++            isCommissionActive: true,
++            adminCommissionType: "percentage",
++            adminCommissionValue: 20,
++          },
++        ],
++        session() {
++          return this;
++        },
++      }),
++    }),
++  },
++}));
++
++const { generateOrderPaymentBreakdown } = await import("../app/services/finance/pricingService.js");
++
++const price = (extra = {}) =>
++  generateOrderPaymentBreakdown({
++    preHydratedItems: [
++      { productId: "p1", productName: "Alu Samosa", quantity: 2, price: 77, sellerId: "s1", subcategoryId: "sub-1" },
++    ],
++    distanceKm: 1,
++    deliverySettings: {},
++    commissionBase: "original",
++    ...extra,
++  });
++
++describe("seller payout", () => {
++  it("deducts 18% GST on the commission", async () => {
++    const result = await price();
++    expect(result.adminProductCommissionTotal).toBe(30.8);
++    expect(result.commissionGstAmount).toBe(5.54);
++    expect(result.sellerPayoutTotal).toBe(117.66);
++  });
++
++  it("deducts a seller-funded discount as well", async () => {
++    const result = await price({
++      discountTotal: 20,
++      offerDiscount: 20,
++      sellerFundedDiscount: 20,
++      platformFundedOfferDiscount: 0,
++    });
++    expect(result.sellerPayoutTotal).toBe(97.66);
++  });
++
++  const registered = { gstStatus: "REGISTERED", gstin: "21ABCDE1234F1Z5", ecoTaxMechanism: "SECTION_52_TCS" };
++  const taxed = (seller, line = {}, extra = {}) =>
++    price({
++      preHydratedItems: [
++        { productId: "p1", productName: "Namkeen", quantity: 2, price: 105, sellerId: "s1", subcategoryId: "sub-1", productGstRate: 5, hsnCode: "210690", ...line },
++      ],
++      deliverySettings: { gstConfig: { tcsRate: 1 } },
++      sellerTaxProfile: seller,
++      ...extra,
++    });
++
++  it("withholds 0.5% TCS on the value without GST, even if the config still says 1%", async () => {
++    const result = await taxed(registered);
++    expect(result.tcsTaxableValue).toBe(200);
++    expect(result.tcsRate).toBe(0.5);
++    expect(result.tcsAmount).toBe(1);
++    // 210 - 42 commission - 7.56 GST on it - 1 TCS
++    expect(result.sellerPayoutTotal).toBe(159.44);
++    expect(result.lineItems[0].tcsAmount).toBe(1);
++  });
++
++  it("takes a seller-funded discount out of the TCS base", async () => {
++    const result = await taxed(registered, {}, { discountTotal: 21, offerDiscount: 21, sellerFundedDiscount: 21 });
++    expect(result.tcsTaxableValue).toBe(180);
++    expect(result.tcsAmount).toBe(0.9);
++  });
++
++  it.each([
++    ["an unregistered seller", { ...registered, gstStatus: "UNREGISTERED" }, {}, "SELLER_NOT_REGISTERED"],
++    ["a composition dealer", { ...registered, gstStatus: "COMPOSITION" }, {}, "SELLER_NOT_REGISTERED"],
++    ["a seller without a GSTIN", { ...registered, gstin: "" }, {}, "SELLER_GSTIN_MISSING"],
++    ["a restaurant on Section 9(5)", { ...registered, ecoTaxMechanism: "SECTION_9_5" }, {}, "NOT_SECTION_52"],
++    ["restaurant service lines", registered, { hsnCode: "996331" }, "RESTAURANT_SERVICE"],
++    ["exempt goods", registered, { productGstRate: 0 }, "EXEMPT_SUPPLY"],
++  ])("withholds no TCS from %s", async (_label, seller, line, reason) => {
++    const result = await taxed(seller, line);
++    expect(result.tcsAmount).toBe(0);
++    expect(result.tcsExclusionReason).toBe(reason);
++  });
++
++  it("does not charge the seller for a platform-funded discount", async () => {
++    const result = await price({
++      discountTotal: 20,
++      offerDiscount: 20,
++      sellerFundedDiscount: 0,
++      platformFundedOfferDiscount: 20,
++    });
++    expect(result.sellerPayoutTotal).toBe(117.66);
++  });
++});
+diff --git a/backend/app/controller/admin/sellerDirectoryController.js b/backend/app/controller/admin/sellerDirectoryController.js
+index 31bf790..af784ad 100644
+--- a/backend/app/controller/admin/sellerDirectoryController.js
++++ b/backend/app/controller/admin/sellerDirectoryController.js
+@@ -171,3 +171,24 @@ export const updateSellerStorefrontImage = async (req, res) => {
+     return handleResponse(res, 500, error.message);
+   }
+ };
++
++const TAX_TREATMENTS = ["SECTION_52_TCS", "SECTION_9_5", "NORMAL_SUPPLY", "NOT_APPLICABLE"];
++
++/* Decides whether GST TCS is withheld from this seller. Applies to orders placed afterwards. */
++export const updateSellerTaxTreatment = async (req, res) => {
++  try {
++    const { ecoTaxMechanism } = req.body;
++    if (!TAX_TREATMENTS.includes(ecoTaxMechanism)) {
++      return handleResponse(res, 400, "Invalid GST treatment");
++    }
++    const seller = await Seller.findByIdAndUpdate(
++      req.params.id,
++      { ecoTaxMechanism },
++      { new: true, runValidators: true },
++    ).select("_id ecoTaxMechanism");
++    if (!seller) return handleResponse(res, 404, "Seller not found");
++    return handleResponse(res, 200, "GST treatment updated", seller);
++  } catch (error) {
++    return handleResponse(res, 500, error.message);
++  }
++};
+diff --git a/backend/app/controller/adminFinanceController.js b/backend/app/controller/adminFinanceController.js
+index ea21627..95c5810 100644
+--- a/backend/app/controller/adminFinanceController.js
++++ b/backend/app/controller/adminFinanceController.js
+@@ -32,6 +32,7 @@ import {
+ import {
+   listGstTransactions,
+   generateSellerSalesGstCsv,
++  generateSellerTcsCsv,
+   generateZoognoServiceInvoiceCsv,
+   generateSellerCommissionCsv,
+   generateZoognoCommissionSummaryCsv,
+@@ -522,6 +523,7 @@ export const downloadGstReportController = async (req, res) => {
+ 
+     const generators = {
+       seller_sales: { fn: generateSellerSalesGstCsv, name: "Seller_Sales_GST" },
++      seller_tcs: { fn: generateSellerTcsCsv, name: "Seller_Wise_TCS" },
+       documents_issued: { fn: generateDocumentsIssuedCsv, name: "Documents_Issued" },
+       service_invoice: { fn: generateZoognoServiceInvoiceCsv, name: "Zoogno_Service_Invoices" },
+       commission: { fn: generateSellerCommissionCsv, name: "Seller_Commission" },
+diff --git a/backend/app/controller/productController.js b/backend/app/controller/productController.js
+index a2be6f3..9f447b4 100644
+--- a/backend/app/controller/productController.js
++++ b/backend/app/controller/productController.js
+@@ -11,6 +11,8 @@ import { handleResponse } from "../utils/helper.js";
+ import { getOrCreateFinanceSettings } from "../services/finance/financeSettingsService.js";
+ import { computeCommissionGstAmount } from "../services/finance/orderFinanceService.js";
+ import getPagination from "../utils/pagination.js";
++import { computeSellerTcs } from "../utils/sellerTcs.js";
++import Seller from "../models/seller.js";
+ import {
+   parseCustomerCoordinates,
+   getNearbySellerIdsForCustomer,
+@@ -1407,7 +1409,7 @@ export const rejectProduct = async (req, res) => {
+ ================================ */
+ export const getSettlementPreview = async (req, res) => {
+   try {
+-    const { price, salePrice, headerId, categoryId, subcategoryId } = req.body;
++    const { price, salePrice, headerId, categoryId, subcategoryId, gstRate, hsnCode } = req.body;
+     const effectivePrice = Number(salePrice) > 0 ? Number(salePrice) : Number(price);
+ 
+     if (!effectivePrice || effectivePrice <= 0) {
+@@ -1469,9 +1471,16 @@ export const getSettlementPreview = async (req, res) => {
+        ? commissionConfig
+        : resolveCommissionConfig(category);
+ 
+-    // Bank settlement amount is Customer Price minus commission and GST on that commission
++    const seller = await Seller.findById(req.user.id).select("gstStatus gstin ecoTaxMechanism").lean();
++    const { tcsRate, tcsAmount } = computeSellerTcs({
++      lineItems: [{ itemSubtotal: effectivePrice, gstRate: gstRate ?? 18, hsnCode }],
++      seller,
++      gstConfig: effectiveSettings.gstConfig,
++    });
++
++    // Bank settlement amount is Customer Price minus commission, GST on it and GST TCS
+     const bankSettlementAmount = Number(
+-      (effectivePrice - commissionFee - commissionGstAmount).toFixed(2),
++      (effectivePrice - commissionFee - commissionGstAmount - tcsAmount).toFixed(2),
+     );
+ 
+     return handleResponse(res, 200, "Settlement breakdown preview", {
+@@ -1479,6 +1488,8 @@ export const getSettlementPreview = async (req, res) => {
+       commissionFee,
+       commissionPercentage: uiCommissionConfig.value ?? uiCommissionConfig.adminCommissionValue ?? 0,
+       commissionGstAmount,
++      tcsRate,
++      tcsAmount,
+       handlingFee,
+       bankSettlementAmount,
+     });
+diff --git a/backend/app/controller/sellerController.js b/backend/app/controller/sellerController.js
+index 196ec24..363d28d 100644
+--- a/backend/app/controller/sellerController.js
++++ b/backend/app/controller/sellerController.js
+@@ -23,6 +23,7 @@ import {
+ } from "../services/sellerVerificationService.js";
+ import {
+   generateSellerSalesGstCsv,
++  generateSellerTcsCsv,
+   generateSellerCommissionCsv,
+   generateSettlementReportCsv,
+   generateDocumentsIssuedCsv,
+@@ -479,6 +480,7 @@ export const verifyBankUpdateOtp = async (req, res) => {
+ // platform-wide reconciliation working) stay admin-only.
+ const SELLER_GST_REPORT_GENERATORS = {
+   seller_sales: { fn: generateSellerSalesGstCsv, name: "My_Sales_GST" },
++  seller_tcs: { fn: generateSellerTcsCsv, name: "My_TCS" },
+   documents_issued: { fn: generateDocumentsIssuedCsv, name: "My_Documents_Issued" },
+   commission: { fn: generateSellerCommissionCsv, name: "Commission_Invoice_GST" },
+   settlement: { fn: generateSettlementReportCsv, name: "Settlement_Report" },
+diff --git a/backend/app/models/checkoutGroup.js b/backend/app/models/checkoutGroup.js
+index 72c3f23..2ec7ec9 100644
+--- a/backend/app/models/checkoutGroup.js
++++ b/backend/app/models/checkoutGroup.js
+@@ -134,6 +134,22 @@ const checkoutGroupSchema = new mongoose.Schema(
+         type: Number,
+         default: 0,
+       },
++      commissionGstAmount: {
++        type: Number,
++        default: 0,
++      },
++      tcsRate: {
++        type: Number,
++        default: 0,
++      },
++      tcsAmount: {
++        type: Number,
++        default: 0,
++      },
++      tcsTaxableValue: {
++        type: Number,
++        default: 0,
++      },
+       riderPayoutTotal: {
+         type: Number,
+         default: 0,
+diff --git a/backend/app/models/gstTransaction.js b/backend/app/models/gstTransaction.js
+index 0f200a3..b4c7267 100644
+--- a/backend/app/models/gstTransaction.js
++++ b/backend/app/models/gstTransaction.js
+@@ -172,6 +172,9 @@ const gstTransactionSchema = new mongoose.Schema(
+     tcsApplicable: { type: Boolean, default: false },
+     tcsRate: { type: Number, default: 0 },       // e.g. 1%
+     tcsAmount: { type: Number, default: 0 },
++    tcsTaxableValue: { type: Number, default: 0 },    // Net value TCS was withheld on
++    tcsReversedTaxableValue: { type: Number, default: 0 }, // Credit notes only
++    tcsReversedAmount: { type: Number, default: 0 },       // Credit notes only
+     tcsGstin: { type: String },                  // Zoogno's TCS GSTIN (may differ from main)
+ 
+     // ── Service-specific (for ZOOGNO_SERVICE_SALE) ────────────────────────────
+diff --git a/backend/app/models/order.js b/backend/app/models/order.js
+index 4570ec9..f4489a4 100644
+--- a/backend/app/models/order.js
++++ b/backend/app/models/order.js
+@@ -299,10 +299,14 @@ const orderSchema = new mongoose.Schema(
+       grandTotal: { type: Number, default: 0 },
+       sellerPayoutTotal: { type: Number, default: 0 },
+       adminProductCommissionTotal: { type: Number, default: 0 },
+-      // 18% GST on adminProductCommissionTotal (see COMMISSION_GST_RATE_PERCENT), deducted
+-      // from the seller's payout at settlement time. Already netted out of
+-      // sellerPayoutTotal above once settlement has run; kept here for audit/visibility.
++      // 18% GST on adminProductCommissionTotal (see COMMISSION_GST_RATE_PERCENT), already
++      // netted out of sellerPayoutTotal when the order is placed; kept for audit/visibility.
+       commissionGstAmount: { type: Number, default: 0 },
++      // GST TCS (s.52) withheld from sellerPayoutTotal, with the rate used.
++      tcsRate: { type: Number, default: 0 },
++      tcsAmount: { type: Number, default: 0 },
++      tcsTaxableValue: { type: Number, default: 0 },
++      tcsExclusionReason: { type: String, default: null },
+       riderPayoutBase: { type: Number, default: 0 },
+       riderPayoutDistance: { type: Number, default: 0 },
+       riderPayoutBonus: { type: Number, default: 0 },
+diff --git a/backend/app/models/setting.js b/backend/app/models/setting.js
+index 2320e2e..3840252 100644
+--- a/backend/app/models/setting.js
++++ b/backend/app/models/setting.js
+@@ -359,7 +359,7 @@ const settingSchema = new mongoose.Schema(
+             },
+ 
+             // --- TCS (Section 52) rate ---
+-            tcsRate: { type: Number, default: 1, min: 0, max: 100 }, // 1% default
++            tcsRate: { type: Number, default: 0.5, min: 0, max: 100 }, // capped at the statutory 0.5%
+ 
+             // --- Platform Fee service config ---
+             platformFeeSac: { type: String, trim: true, default: "998599" },
+diff --git a/backend/app/routes/adminAuth.js b/backend/app/routes/adminAuth.js
+index 2994119..a51f286 100644
+--- a/backend/app/routes/adminAuth.js
++++ b/backend/app/routes/adminAuth.js
+@@ -45,6 +45,7 @@ import {
+     updatePlatformSettings,
+     deleteSeller,
+     forceToggleStoreStatus,
++    updateSellerTaxTreatment,
+     updateSellerStorefrontImage
+ } from "../controller/adminController.js";
+ import {
+@@ -219,6 +220,7 @@ router.patch("/sellers/approve/:id", verifyToken, allowRoles("admin"), approveSe
+ router.delete("/sellers/reject/:id", verifyToken, allowRoles("admin"), rejectSellerApplication);
+ router.delete("/sellers/:id", verifyToken, allowRoles("admin"), deleteSeller);
+ router.patch("/sellers/:id/store-status", verifyToken, allowRoles("admin"), forceToggleStoreStatus);
++router.patch("/sellers/:id/tax-treatment", verifyToken, allowRoles("admin"), updateSellerTaxTreatment);
+ router.patch("/sellers/:id/storefront-image", verifyToken, allowRoles("admin"), upload.single("storefrontImage"), updateSellerStorefrontImage);
+ 
+ router.get(
+diff --git a/backend/app/services/admin/sellerDirectoryService.js b/backend/app/services/admin/sellerDirectoryService.js
+index 56f5099..72ea6b0 100644
+--- a/backend/app/services/admin/sellerDirectoryService.js
++++ b/backend/app/services/admin/sellerDirectoryService.js
+@@ -492,6 +492,8 @@ export async function getActiveSellersData({
+       category: seller.category || "General",
+       status: seller.isVerified && seller.isActive ? "active" : "inactive",
+       isOnline: seller.isOnline !== false,
++      ecoTaxMechanism: seller.ecoTaxMechanism || "SECTION_52_TCS",
++      gstStatus: seller.gstStatus || "UNREGISTERED",
+       verificationStatus: seller.isVerified ? "verified" : "unverified",
+       joinedAt,
+       joinedDate: new Date(joinedAt).toLocaleDateString("en-GB", {
+diff --git a/backend/app/services/checkoutPricingService.js b/backend/app/services/checkoutPricingService.js
+index 7ef9a0c..0cd74f2 100644
+--- a/backend/app/services/checkoutPricingService.js
++++ b/backend/app/services/checkoutPricingService.js
+@@ -128,6 +128,10 @@ function buildAggregateBreakdown(sellerBreakdowns = []) {
+     grandTotal: sumField(sellerBreakdowns, "grandTotal"),
+     sellerPayoutTotal: sumField(sellerBreakdowns, "sellerPayoutTotal"),
+     adminProductCommissionTotal: sumField(sellerBreakdowns, "adminProductCommissionTotal"),
++    commissionGstAmount: sumField(sellerBreakdowns, "commissionGstAmount"),
++    tcsRate: Math.max(0, ...sellerBreakdowns.map((row) => Number(row?.tcsRate || 0))),
++    tcsAmount: sumField(sellerBreakdowns, "tcsAmount"),
++    tcsTaxableValue: sumField(sellerBreakdowns, "tcsTaxableValue"),
+     riderPayoutBase: sumField(sellerBreakdowns, "riderPayoutBase"),
+     riderPayoutDistance: sumField(sellerBreakdowns, "riderPayoutDistance"),
+     riderPayoutBonus: sumField(sellerBreakdowns, "riderPayoutBonus"),
+@@ -461,6 +465,10 @@ export async function buildCheckoutPricingSnapshot({
+     let platformOfferVal = offerRes.platformFundedOfferDiscount;
+     let offerSnapshotVal = offerRes.offerSnapshot;
+ 
++    const sellerTaxQuery = Seller.findById(sellerId).select("gstStatus gstin ecoTaxMechanism").lean();
++    if (session) sellerTaxQuery.session(session);
++    const sellerTaxProfile = await sellerTaxQuery;
++
+     const buildBreakdownFor = (od, sf, po) =>
+       generateOrderPaymentBreakdown({
+         preHydratedItems: sellerItems,
+@@ -471,6 +479,7 @@ export async function buildCheckoutPricingSnapshot({
+         platformFundedOfferDiscount: po,
+         platformFundedCouponDiscount: sellerCouponDiscount,
+         commissionBase,
++        sellerTaxProfile,
+         offerSnapshot: od > 0 ? offerSnapshotVal : null,
+         couponSnapshot:
+           sellerCouponDiscount > 0 && couponMeta
+@@ -484,15 +493,23 @@ export async function buildCheckoutPricingSnapshot({
+ 
+     // Seller payout floor safety net: sellerPayoutTotal >= minSellerPayoutPct% of productSubtotal
+     const minAllowedSellerPayout = round2((breakdown.productSubtotal * minSellerPayoutPct) / 100);
++    // The floor limits how far the seller's own discount can cut into their payout; statutory
++    // deductions (GST on commission, TCS) are not part of that, so they are added back.
++    const payoutBeforeTax = (bd) =>
++      round2(
++        Number(bd.sellerPayoutTotal || 0) +
++          Number(bd.commissionGstAmount || 0) +
++          Number(bd.tcsAmount || 0),
++      );
+     let floorAttempts = 0;
+     while (
+       floorAttempts < 5 &&
+       offerRes.applied &&
+       sellerFundedVal > 0 &&
+-      breakdown.sellerPayoutTotal < minAllowedSellerPayout
++      payoutBeforeTax(breakdown) < minAllowedSellerPayout
+     ) {
+       floorAttempts += 1;
+-      const shortfall = round2(minAllowedSellerPayout - breakdown.sellerPayoutTotal);
++      const shortfall = round2(minAllowedSellerPayout - payoutBeforeTax(breakdown));
+       const discBase = Math.max(1, Number(breakdown.productSubtotal || 0) - offerDiscountVal);
+       const effectiveCommRate =
+         commissionBase === "discounted"
+@@ -518,6 +535,7 @@ export async function buildCheckoutPricingSnapshot({
+       sellerId,
+       distanceKm,
+       items: sellerItems,
++      sellerTaxProfile,
+       breakdown: {
+         ...breakdown,
+         sellerId,
+@@ -622,6 +640,7 @@ export async function buildCheckoutPricingSnapshot({
+           platformFundedOfferDiscount: cappedPlatformOffer,
+           platformFundedCouponDiscount: cappedPlatformCoupon,
+           commissionBase,
++          sellerTaxProfile: entry.sellerTaxProfile,
+           offerSnapshot: cappedOfferDiscount > 0 ? bd.offerSnapshot : null,
+           couponSnapshot:
+             cappedPlatformCoupon > 0 && bd.couponSnapshot
+@@ -633,6 +652,9 @@ export async function buildCheckoutPricingSnapshot({
+         bd.lineItems = recomputed.lineItems;
+         bd.adminProductCommissionTotal = recomputed.adminProductCommissionTotal;
+         bd.sellerPayoutTotal = recomputed.sellerPayoutTotal;
++        bd.commissionGstAmount = recomputed.commissionGstAmount;
++        bd.tcsAmount = recomputed.tcsAmount;
++        bd.tcsTaxableValue = recomputed.tcsTaxableValue;
+         bd.offerDiscount = cappedOfferDiscount;
+         bd.offerSnapshot = recomputed.offerSnapshot;
+       } else {
+diff --git a/backend/app/services/finance/orderFinanceService.js b/backend/app/services/finance/orderFinanceService.js
+index 93d663d..d0c09b4 100644
+--- a/backend/app/services/finance/orderFinanceService.js
++++ b/backend/app/services/finance/orderFinanceService.js
+@@ -4,7 +4,6 @@ import User from "../../models/customer.js";
+ import Transaction from "../../models/transaction.js";
+ import {
+   COD_COLLECTION_METHOD,
+-  COMMISSION_GST_RATE_PERCENT,
+   LEDGER_DIRECTION,
+   LEDGER_TRANSACTION_TYPE,
+   ORDER_PAYMENT_STATUS,
+@@ -13,6 +12,7 @@ import {
+   PAYOUT_TYPE,
+ } from "../../constants/finance.js";
+ import { addMoney, roundCurrency } from "../../utils/money.js";
++import { computeCommissionGstAmount } from "../../utils/commissionGst.js";
+ import { getCodDueAmount } from "../../utils/codAmount.js";
+ import { computeReturnWindowDates } from "../../utils/returnWindow.js";
+ import { createLedgerEntry } from "./ledgerService.js";
+@@ -156,15 +156,7 @@ export function freezeFinancialSnapshot(order, breakdown) {
+   return order;
+ }
+ 
+-/**
+- * 18% GST on the admin's product commission (see COMMISSION_GST_RATE_PERCENT) — this is
+- * a tax the seller owes Zoogno on the commission service, deducted from the seller's
+- * payout. Computed at settlement time, not at pricing time.
+- */
+-export function computeCommissionGstAmount(commissionBase) {
+-  const base = Math.max(Number(commissionBase) || 0, 0);
+-  return roundCurrency((base * COMMISSION_GST_RATE_PERCENT) / 100);
+-}
++export { computeCommissionGstAmount };
+ 
+ export async function createPendingSellerPayout(order, { session, actorId } = {}) {
+   if (!order?.seller) return null;
+diff --git a/backend/app/services/finance/pricingService.js b/backend/app/services/finance/pricingService.js
+index 938b689..0e433cf 100644
+--- a/backend/app/services/finance/pricingService.js
++++ b/backend/app/services/finance/pricingService.js
+@@ -19,6 +19,8 @@ import {
+   roundCurrency,
+ } from "../../utils/money.js";
+ import { getOrCreateFinanceSettings } from "./financeSettingsService.js";
++import { computeCommissionGstAmount } from "../../utils/commissionGst.js";
++import { computeSellerTcs } from "../../utils/sellerTcs.js";
+ 
+ function toObjectIdString(value) {
+   if (!value) return "";
+@@ -358,7 +360,7 @@ export async function hydrateOrderItems(
+     .filter(Boolean);
+ 
+   const productQuery = Product.find({ _id: { $in: productIds } })
+-    .select("_id name salePrice price mainImage headerId categoryId subcategoryId sellerId status approvalStatus variants hsnCode upcNumber stock isOutOfStock")
++    .select("_id name salePrice price mainImage headerId categoryId subcategoryId sellerId status approvalStatus variants hsnCode gstRate upcNumber stock isOutOfStock")
+     .lean();
+   if (session) productQuery.session(session);
+   const products = await productQuery;
+@@ -434,7 +436,7 @@ export async function hydrateOrderItems(
+       variantSku: rawVariantSku || "",
+       variantName: resolvedVariant ? String(resolvedVariant?.name || "").trim() : "",
+       hsnCode: product.hsnCode,
+-      gstRate: product.gstRate,
++      productGstRate: product.gstRate,
+       upcNumber: product.upcNumber,
+     };
+   });
+@@ -451,6 +453,7 @@ export async function generateOrderPaymentBreakdown({
+   platformFundedOfferDiscount = null,
+   platformFundedCouponDiscount = null,
+   commissionBase = "discounted",
++  sellerTaxProfile = null,
+   offerSnapshot = null,
+   couponSnapshot = null,
+   tipTotal = 0,
+@@ -612,8 +615,24 @@ export async function generateOrderPaymentBreakdown({
+     };
+   });
+ 
++  // The seller bears the GST on the commission, the GST TCS and any discount they fund. Netted
++  // here, when the amount is frozen on the order, because settlement must never rewrite it.
++  const commissionGstAmount = computeCommissionGstAmount(adminProductCommissionTotal);
++  const tcs = computeSellerTcs({
++    lineItems: lineItems.map((line, idx) => ({
++      itemSubtotal: line.itemSubtotal,
++      gstRate: normalizedItems[idx].productGstRate,
++      hsnCode: normalizedItems[idx].hsnCode,
++    })),
++    seller: sellerTaxProfile,
++    gstConfig: effectiveSettings.gstConfig,
++    sellerFundedDiscount: resolvedSellerFunded,
++  });
++  // Frozen per line, for the GSTR records and for reversing TCS on a partial return.
++  lineItems.forEach((line, idx) => Object.assign(line, tcs.lines[idx]));
++  const { tcsRate, tcsAmount, tcsTaxableValue, tcsExclusionReason } = tcs;
+   const sellerPayoutTotal = roundCurrency(
+-    Math.max(0, sellerPayoutBeforeOffer - resolvedSellerFunded),
++    Math.max(0, sellerPayoutBeforeOffer - resolvedSellerFunded - commissionGstAmount - tcsAmount),
+   );
+ 
+   let handlingFeeCharged = 0;
+@@ -747,6 +766,11 @@ export async function generateOrderPaymentBreakdown({
+     grandTotal,
+     sellerPayoutTotal,
+     adminProductCommissionTotal,
++    commissionGstAmount,
++    tcsRate,
++    tcsAmount,
++    tcsTaxableValue,
++    tcsExclusionReason,
+     riderPayoutBase: rider.riderPayoutBase,
+     riderPayoutDistance: rider.riderPayoutDistance,
+     riderPayoutBonus: rider.riderPayoutBonus,
+diff --git a/backend/app/services/gst/gstConfigService.js b/backend/app/services/gst/gstConfigService.js
+index 901fbb7..45f5fb3 100644
+--- a/backend/app/services/gst/gstConfigService.js
++++ b/backend/app/services/gst/gstConfigService.js
+@@ -56,7 +56,7 @@ export function normalizeGstConfig(raw = {}, setting = {}) {
+     tcsStateName: raw.tcsStateName || "",
+ 
+     defaultEcoTaxMechanism: raw.defaultEcoTaxMechanism || "SECTION_52_TCS",
+-    tcsRate: raw.tcsRate ?? 1,
++    tcsRate: raw.tcsRate ?? 0.5,
+ 
+     platformFeeSac: raw.platformFeeSac || "998599",
+     platformFeeGstRate: raw.platformFeeGstRate ?? 18,
+diff --git a/backend/app/services/gst/gstReportService.js b/backend/app/services/gst/gstReportService.js
+index a930f2d..99f4111 100644
+--- a/backend/app/services/gst/gstReportService.js
++++ b/backend/app/services/gst/gstReportService.js
+@@ -131,6 +131,76 @@ function buildHsnSummaryCsv(txns) {
+   return "HSN SUMMARY\n" + buildCsv(headers, rows);
+ }
+ 
++// ─────────────────────────────────────────────────────────────────────────────
++// SELLER-WISE TCS (Section 52) - per seller and tax period, net of returns
++// ─────────────────────────────────────────────────────────────────────────────
++
++const SELLER_TCS_FIELDS = [
++  ["taxPeriod", "Tax_Period"], ["sellerId", "Seller_ID"], ["sellerName", "Seller_Name"],
++  ["sellerGstin", "Seller_GSTIN"], ["orders", "Orders"],
++  ["grossTaxableValue", "Gross_Taxable_Supplies"], ["returnedTaxableValue", "Returns_Taxable_Value"],
++  ["netTaxableValue", "Net_Taxable_Value"], ["tcsIgst", "TCS_IGST"], ["tcsCgst", "TCS_CGST"],
++  ["tcsSgst", "TCS_SGST"], ["tcsTotal", "TCS_Total"],
++];
++
++export async function getSellerTcsRows(params = {}) {
++  const filter = buildGstFilter(params);
++  delete filter.txnType;
++  filter.$or = [
++    { txnType: "SELLER_PRODUCT_SALE", tcsTaxableValue: { $gt: 0 } },
++    { txnType: "CREDIT_NOTE", tcsReversedTaxableValue: { $gt: 0 } },
++  ];
++
++  const txns = await GstTransaction.find(filter).sort({ taxPeriodDate: 1 }).lean();
++  const groups = new Map();
++  for (const t of txns) {
++    const key = `${t.taxPeriod}|${t.sellerId}`;
++    if (!groups.has(key)) {
++      groups.set(key, {
++        taxPeriod: t.taxPeriod, sellerId: String(t.sellerId), sellerName: t.sellerName || "",
++        sellerGstin: t.sellerGstin || "", orderIds: new Set(), grossTaxableValue: 0,
++        returnedTaxableValue: 0, tcsIgst: 0, tcsCgst: 0, tcsSgst: 0,
++      });
++    }
++    const group = groups.get(key);
++    const isReturn = t.txnType === "CREDIT_NOTE";
++    if (isReturn) {
++      group.returnedTaxableValue += Number(t.tcsReversedTaxableValue || 0);
++    } else {
++      group.orderIds.add(String(t.orderId));
++      group.grossTaxableValue += Number(t.tcsTaxableValue || 0);
++    }
++    const tcs = isReturn ? -Number(t.tcsReversedAmount || 0) : Number(t.tcsAmount || 0);
++    if (t.isInterState) {
++      group.tcsIgst += tcs;
++    } else {
++      group.tcsCgst += tcs / 2;
++      group.tcsSgst += tcs / 2;
++    }
++  }
++
++  const money = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
++  return [...groups.values()].map(({ orderIds, ...group }) => ({
++    ...group,
++    orders: orderIds.size,
++    grossTaxableValue: money(group.grossTaxableValue),
++    returnedTaxableValue: money(group.returnedTaxableValue),
++    netTaxableValue: money(group.grossTaxableValue - group.returnedTaxableValue),
++    tcsIgst: money(group.tcsIgst),
++    tcsCgst: money(group.tcsCgst),
++    tcsSgst: money(group.tcsSgst),
++    tcsTotal: money(group.tcsIgst + group.tcsCgst + group.tcsSgst),
++  }));
++}
++
++export async function generateSellerTcsCsv(params = {}) {
++  const rows = await getSellerTcsRows(params);
++  return buildCsv(
++    SELLER_TCS_FIELDS.map(([, header]) => header),
++    rows.map((row) => SELLER_TCS_FIELDS.map(([key]) => row[key])),
++  );
++}
++
+ // ─────────────────────────────────────────────────────────────────────────────
+ // 1. SELLER_SALES_GST.csv
+ // ─────────────────────────────────────────────────────────────────────────────
+@@ -1440,6 +1510,12 @@ export async function generateGstReportJson(reportType, params = {}) {
+     return { reportType, generatedAt, sellers, grandTotals };
+   }
+ 
++  if (reportType === "seller_tcs") {
++    const rows = await getSellerTcsRows(params);
++    const fields = SELLER_TCS_FIELDS.map(([key, label]) => ({ key, label }));
++    return { reportType, generatedAt, fields, totals: sumNumericFields(rows), rows };
++  }
++
+   const flat = await jsonRowsForFlatReport(reportType, params);
+   if (!flat) return null;
+   return { reportType, generatedAt, fields: flat.fieldDefs, totals: sumNumericFields(flat.rows), rows: flat.rows };
+diff --git a/backend/app/services/gst/gstTransactionService.js b/backend/app/services/gst/gstTransactionService.js
+index bfeba73..8d64211 100644
+--- a/backend/app/services/gst/gstTransactionService.js
++++ b/backend/app/services/gst/gstTransactionService.js
+@@ -192,10 +192,6 @@ async function buildSellerProductSaleDocs(ctx) {
+   const items = order.items || [];
+   if (items.length === 0) return [];
+ 
+-  // For Section 52: seller is the supplier.
+-  // We capture seller's invoice. TCS collected by Zoogno.
+-  const isSec52 = ctx.sellerEcoMechanism === "SECTION_52_TCS";
+-
+   // The seller's sale belongs to the period of its INVOICE date (time of supply, CGST s.12(2)),
+   // not the delivery date - otherwise an order dispatched on 31 Jan and delivered on 1 Feb
+   // would report in February against a January-dated invoice and fail to reconcile with the
+@@ -222,11 +218,12 @@ async function buildSellerProductSaleDocs(ctx) {
+       customerGstin: ctx.customerGstin,
+     });
+ 
+-    // TCS only applicable for Section 52 on registered/unregistered sellers
+-    const tcsApplicable = isSec52 && gstConfig.tcsRate > 0;
+-    const tcsAmount = tcsApplicable
+-      ? roundCurrency((taxableValue * gstConfig.tcsRate) / 100)
+-      : 0;
++    // TCS is what was actually withheld when the order was priced (utils/sellerTcs.js). Orders
++    // priced before that existed had nothing withheld, so they record none.
++    const frozenTcs = ctx.breakdown?.lineItems?.[i] || {};
++    const tcsAmount = roundCurrency(frozenTcs.tcsAmount || 0);
++    const tcsTaxableValue = roundCurrency(frozenTcs.tcsTaxableValue || 0);
++    const tcsApplicable = tcsTaxableValue > 0;
+ 
+     docs.push({
+       gstTxnId,
+@@ -289,8 +286,9 @@ async function buildSellerProductSaleDocs(ctx) {
+ 
+       // TCS
+       tcsApplicable,
+-      tcsRate: tcsApplicable ? gstConfig.tcsRate : 0,
++      tcsRate: tcsApplicable ? ctx.breakdown.tcsRate : 0,
+       tcsAmount,
++      tcsTaxableValue,
+       tcsGstin: tcsApplicable ? (gstConfig.tcsGstin || gstConfig.zoognoGstin) : null,
+ 
+       // Settlement
+@@ -661,6 +659,9 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
+       cessAmount: 0,
+ 
+       tcsApplicable: false,
++      // Returned goods reduce the net supplies TCS is reported on. Kept in separate fields so
++      // existing totals that add up tcsAmount are not inflated by adjustments.
++      ...tcsReversalFor(orig, line.quantity),
+ 
+       settlementStatus: "NOT_APPLICABLE",
+       generatedBy: "SYSTEM",
+@@ -673,6 +674,16 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
+   return { note, created };
+ }
+ 
++function tcsReversalFor(original, returnedQuantity) {
++  if (!original.tcsTaxableValue || !original.quantity) return {};
++  const ratio = Math.min(1, Number(returnedQuantity || 0) / original.quantity);
++  return {
++    tcsRate: original.tcsRate,
++    tcsReversedTaxableValue: roundCurrency(original.tcsTaxableValue * ratio),
++    tcsReversedAmount: roundCurrency(original.tcsAmount * ratio),
++  };
++}
++
+ // ─────────────────────────────────────────────────────────────────────────────
+ // Query Helpers
+ // ─────────────────────────────────────────────────────────────────────────────
+diff --git a/backend/app/utils/commissionGst.js b/backend/app/utils/commissionGst.js
+new file mode 100644
+index 0000000..c7f17d0
+--- /dev/null
++++ b/backend/app/utils/commissionGst.js
+@@ -0,0 +1,8 @@
++import { COMMISSION_GST_RATE_PERCENT } from "../constants/finance.js";
++import { roundCurrency } from "./money.js";
++
++/** 18% GST on Zoogno's product commission, which the seller bears out of their payout. */
++export function computeCommissionGstAmount(commissionBase) {
++  const base = Math.max(Number(commissionBase) || 0, 0);
++  return roundCurrency((base * COMMISSION_GST_RATE_PERCENT) / 100);
++}
+diff --git a/backend/app/utils/sellerTcs.js b/backend/app/utils/sellerTcs.js
+new file mode 100644
+index 0000000..629dd31
+--- /dev/null
++++ b/backend/app/utils/sellerTcs.js
+@@ -0,0 +1,92 @@
++/**
++ * GST TCS under CGST s.52, withheld by Zoogno from a seller's payout. The only place that decides
++ * whether it applies, so the payout, the GSTR records and the TCS report cannot disagree.
++ *
++ * Withheld only on a taxable supply by a GST-registered seller on the Section 52 mechanism.
++ * Not withheld from:
++ *  - unregistered sellers (their supplies through an e-commerce operator are not taxable supplies
++ *    on which TCS is collected) and composition dealers (barred from supplying where TCS applies);
++ *  - Section 9(5) supplies such as restaurant service, where the operator pays the GST itself;
++ *  - exempt / nil-rated goods (GST rate 0).
++ * The base is the net value of the supply: GST-inclusive price, less any discount the seller
++ * funds, less the GST contained in it.
++ */
++import { ECO_TAX_MECHANISM, SELLER_GST_STATUS } from "../constants/finance.js";
++import { roundCurrency } from "./money.js";
++
++/** 0.25% CGST + 0.25% SGST, or 0.5% IGST (Notification 15/2024-Central Tax, 10 July 2024). */
++export const STATUTORY_TCS_RATE_PERCENT = 0.5;
++
++export const TCS_EXCLUSION = {
++  NO_SELLER_PROFILE: "NO_SELLER_PROFILE",
++  SELLER_NOT_REGISTERED: "SELLER_NOT_REGISTERED",
++  SELLER_GSTIN_MISSING: "SELLER_GSTIN_MISSING",
++  NOT_SECTION_52: "NOT_SECTION_52",
++  DISABLED: "DISABLED",
++  EXEMPT_SUPPLY: "EXEMPT_SUPPLY",
++  GST_RATE_UNKNOWN: "GST_RATE_UNKNOWN",
++  RESTAURANT_SERVICE: "RESTAURANT_SERVICE",
++};
++
++const GSTIN_PATTERN = /^\d{2}[A-Z0-9]{13}$/i;
++const RESTAURANT_SERVICE_SAC_PREFIX = "9963";
++
++/** Admin > GST Config may lower or switch off the rate, never raise it above the legal one. */
++export function resolveTcsRate(gstConfig) {
++  const configured = Number(gstConfig?.tcsRate ?? STATUTORY_TCS_RATE_PERCENT);
++  if (!Number.isFinite(configured) || configured <= 0) return 0;
++  return Math.min(configured, STATUTORY_TCS_RATE_PERCENT);
++}
++
++function sellerExclusion(seller, gstConfig) {
++  if (!seller) return TCS_EXCLUSION.NO_SELLER_PROFILE;
++  if (seller.gstStatus !== SELLER_GST_STATUS.REGISTERED) return TCS_EXCLUSION.SELLER_NOT_REGISTERED;
++  if (!GSTIN_PATTERN.test(String(seller.gstin || "").trim())) return TCS_EXCLUSION.SELLER_GSTIN_MISSING;
++  const mechanism =
++    seller.ecoTaxMechanism || gstConfig?.defaultEcoTaxMechanism || ECO_TAX_MECHANISM.SECTION_52_TCS;
++  if (mechanism !== ECO_TAX_MECHANISM.SECTION_52_TCS) return TCS_EXCLUSION.NOT_SECTION_52;
++  return resolveTcsRate(gstConfig) > 0 ? null : TCS_EXCLUSION.DISABLED;
++}
++
++function lineExclusion(line) {
++  if (String(line.hsnCode || "").startsWith(RESTAURANT_SERVICE_SAC_PREFIX)) {
++    return TCS_EXCLUSION.RESTAURANT_SERVICE;
++  }
++  if (line.gstRate === undefined || line.gstRate === null) return TCS_EXCLUSION.GST_RATE_UNKNOWN;
++  return Number(line.gstRate) > 0 ? null : TCS_EXCLUSION.EXEMPT_SUPPLY;
++}
++
++/**
++ * @param {Array<{itemSubtotal:number, gstRate?:number, hsnCode?:string}>} lineItems
++ * @param seller {gstStatus, gstin, ecoTaxMechanism}
++ */
++export function computeSellerTcs({ lineItems = [], seller, gstConfig, sellerFundedDiscount = 0 } = {}) {
++  const blocked = sellerExclusion(seller, gstConfig);
++  const rate = blocked ? 0 : resolveTcsRate(gstConfig);
++  const total = lineItems.reduce((sum, line) => sum + Number(line.itemSubtotal || 0), 0);
++
++  const lines = lineItems.map((line) => {
++    const exclusion = blocked || lineExclusion(line);
++    if (exclusion) {
++      return { tcsTaxableValue: 0, tcsAmount: 0, tcsExclusionReason: exclusion };
++    }
++    const gross = Number(line.itemSubtotal || 0);
++    const discount = total > 0 ? (Number(sellerFundedDiscount || 0) * gross) / total : 0;
++    const taxable = roundCurrency((Math.max(0, gross - discount) * 100) / (100 + Number(line.gstRate)));
++    return {
++      tcsTaxableValue: taxable,
++      tcsAmount: roundCurrency((taxable * rate) / 100),
++      tcsExclusionReason: null,
++    };
++  });
++
++  const tcsAmount = roundCurrency(lines.reduce((sum, line) => sum + line.tcsAmount, 0));
++  const tcsTaxableValue = roundCurrency(lines.reduce((sum, line) => sum + line.tcsTaxableValue, 0));
++  return {
++    lines,
++    tcsAmount,
++    tcsTaxableValue,
++    tcsRate: tcsTaxableValue > 0 ? rate : 0,
++    tcsExclusionReason: tcsTaxableValue > 0 ? null : lines[0]?.tcsExclusionReason || blocked,
++  };
++}
+diff --git a/frontend/src/modules/admin/pages/ActiveSellers.jsx b/frontend/src/modules/admin/pages/ActiveSellers.jsx
+index 8a0e260..cf824ac 100644
+--- a/frontend/src/modules/admin/pages/ActiveSellers.jsx
++++ b/frontend/src/modules/admin/pages/ActiveSellers.jsx
+@@ -99,6 +99,7 @@ const normalizeSeller = (seller) => {
+     tradeLicenseNumber: seller.tradeLicenseNumber || "N/A",
+     gstin: seller.gstin || "N/A",
+     gstStatus: seller.gstStatus || "UNREGISTERED",
++    ecoTaxMechanism: seller.ecoTaxMechanism || "SECTION_52_TCS",
+     documents: seller.documents || {},
+     isOnline: seller.isOnline !== false,
+     storefrontImage: seller.storefrontImage || null,
+@@ -242,6 +243,17 @@ const ActiveSellers = () => {
+     }
+   };
+ 
++  const handleTaxTreatmentChange = async (id, ecoTaxMechanism) => {
++    try {
++      await adminApi.updateSellerTaxTreatment(id, { ecoTaxMechanism });
++      toast.success("GST treatment updated. It applies to new orders.");
++      setRefreshTick(v => v + 1);
++      setSelectedSeller(prev => prev ? { ...prev, ecoTaxMechanism } : null);
++    } catch (err) {
++      toast.error(err.response?.data?.message || "Failed to update GST treatment");
++    }
++  };
++
+   const summaryCards = useMemo(
+     () => [
+       {
+@@ -768,6 +780,19 @@ const ActiveSellers = () => {
+                           <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">GSTIN</span>
+                           <span className="text-xs font-bold text-slate-700">{selectedSeller.gstin}</span>
+                         </div>
++                        <label className="flex flex-col gap-1">
++                          <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">GST Treatment (TCS)</span>
++                          <select
++                            value={selectedSeller.ecoTaxMechanism}
++                            onChange={(e) => handleTaxTreatmentChange(selectedSeller.id, e.target.value)}
++                            className="text-xs font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5"
++                          >
++                            <option value="SECTION_52_TCS">Goods seller: Section 52 (TCS if GST registered)</option>
++                            <option value="SECTION_9_5">Restaurant service: Section 9(5) (no TCS)</option>
++                            <option value="NORMAL_SUPPLY">Normal supply (no TCS)</option>
++                            <option value="NOT_APPLICABLE">Not applicable (no TCS)</option>
++                          </select>
++                        </label>
+ 
+                         {Object.entries(selectedSeller.documents).length > 0 && (
+                           <div className="mt-2 pt-3 border-t border-slate-100 flex flex-col gap-2">
+diff --git a/frontend/src/modules/admin/pages/GstConfig.jsx b/frontend/src/modules/admin/pages/GstConfig.jsx
+index 4bea791..db2e94b 100644
+--- a/frontend/src/modules/admin/pages/GstConfig.jsx
++++ b/frontend/src/modules/admin/pages/GstConfig.jsx
+@@ -35,7 +35,7 @@ const FIELD_GROUPS = [
+           { value: "NORMAL_SUPPLY", label: "Normal Supply (No TCS, seller pays own GST)" },
+         ],
+       },
+-      { key: "tcsRate", label: "TCS Rate (%)", placeholder: "1", type: "number", min: 0, max: 100, step: 0.01 },
++      { key: "tcsRate", label: "TCS Rate (%) - legal maximum 0.5", placeholder: "0.5", type: "number", min: 0, max: 0.5, step: 0.01 },
+     ],
+   },
+   {
+diff --git a/frontend/src/modules/admin/pages/GstReports.jsx b/frontend/src/modules/admin/pages/GstReports.jsx
+index 108e2d3..d57d8b5 100644
+--- a/frontend/src/modules/admin/pages/GstReports.jsx
++++ b/frontend/src/modules/admin/pages/GstReports.jsx
+@@ -26,6 +26,13 @@ const FY_OPTIONS = (() => {
+ })();
+ 
+ const REPORT_TYPES = [
++  {
++    id: "seller_tcs",
++    label: "Seller-wise TCS (Section 52)",
++    desc: "TCS withheld per seller and month, net of returns, split IGST/CGST/SGST",
++    color: "#b45309",
++    icon: "🧾",
++  },
+   {
+     id: "seller_sales",
+     label: "Seller Sales GST",
+diff --git a/frontend/src/modules/admin/services/api/usersApi.js b/frontend/src/modules/admin/services/api/usersApi.js
+index 975966a..6a23dab 100644
+--- a/frontend/src/modules/admin/services/api/usersApi.js
++++ b/frontend/src/modules/admin/services/api/usersApi.js
+@@ -25,6 +25,7 @@ export const adminUsersApi = {
+         axiosInstance.delete(`/admin/sellers/reject/${id}`, { data }),
+     deleteSeller: (id) => axiosInstance.delete(`/admin/sellers/${id}`),
+     forceToggleSellerStoreStatus: (id, data) => axiosInstance.patch(`/admin/sellers/${id}/store-status`, data),
++    updateSellerTaxTreatment: (id, data) => axiosInstance.patch(`/admin/sellers/${id}/tax-treatment`, data),
+     updateSellerStorefrontImage: (id, formData) => axiosInstance.patch(`/admin/sellers/${id}/storefront-image`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+ };
+ 
+diff --git a/frontend/src/modules/seller/pages/AddProduct.jsx b/frontend/src/modules/seller/pages/AddProduct.jsx
+index d99ad44..b1cd70f 100644
+--- a/frontend/src/modules/seller/pages/AddProduct.jsx
++++ b/frontend/src/modules/seller/pages/AddProduct.jsx
+@@ -191,7 +191,9 @@ const AddProduct = () => {
+             salePrice,
+             headerId,
+             categoryId,
+-            subcategoryId
++            subcategoryId,
++            gstRate: formData.gstRate,
++            hsnCode: formData.hsnCode
+           });
+           if (res.data.success) {
+             setSettlementPreview(res.data.result || res.data.results);
+@@ -211,7 +213,7 @@ const AddProduct = () => {
+     } else {
+       setSettlementPreview(null);
+     }
+-  }, [formData.variants[0]?.price, formData.variants[0]?.salePrice, formData.header, formData.category, formData.subcategory]);
++  }, [formData.variants[0]?.price, formData.variants[0]?.salePrice, formData.header, formData.category, formData.subcategory, formData.gstRate, formData.hsnCode]);
+ 
+   // Persist the in-progress listing so a refresh, dropped network, or closed tab never
+   // wipes out what the seller already typed. Debounced so it isn't writing on every
+@@ -660,6 +662,12 @@ const AddProduct = () => {
+                         <span className="text-rose-500">-₹{settlementPreview.commissionGstAmount?.toLocaleString()}</span>
+                       </div>
+                     )}
++                    {settlementPreview.tcsAmount > 0 && (
++                      <div className="flex justify-between text-xs font-medium text-slate-600">
++                        <span>GST TCS ({settlementPreview.tcsRate}%)</span>
++                        <span className="text-rose-500">-₹{settlementPreview.tcsAmount?.toLocaleString()}</span>
++                      </div>
++                    )}
+                     {settlementPreview.handlingFee > 0 && (
+                       <div className="flex justify-between text-xs font-medium text-slate-600">
+                         <span>Handling charge</span>
+diff --git a/frontend/src/modules/seller/pages/Orders.jsx b/frontend/src/modules/seller/pages/Orders.jsx
+index 3be5759..ad4e456 100644
+--- a/frontend/src/modules/seller/pages/Orders.jsx
++++ b/frontend/src/modules/seller/pages/Orders.jsx
+@@ -300,9 +300,12 @@ const Orders = () => {
+             const formattedOrders = (rawOrders || []).map(order => {
+                 const bd = order.paymentBreakdown || order.pricing || {};
+                 const productSubtotal = Number(bd.productSubtotal || order.items?.reduce((s, i) => s + (Number(i.price || 0) * Number(i.quantity || 1)), 0) || 0);
+-                const sellerDiscount = Number(bd.sellerFundedDiscount || bd.offerDiscount || 0);
++                // Only the seller-funded part: a platform-funded offer does not reduce the payout.
++                const sellerDiscount = Number(bd.sellerFundedDiscount || 0);
++                const commissionGst = Number(bd.commissionGstAmount || 0);
++                const tcs = Number(bd.tcsAmount || 0);
+                 const commission = Number(bd.adminProductCommissionTotal || 0);
+-                const sellerPayout = Number(bd.sellerPayoutTotal || (productSubtotal - sellerDiscount - commission) || 0);
++                const sellerPayout = Number(bd.sellerPayoutTotal || (productSubtotal - sellerDiscount - commission - commissionGst - tcs) || 0);
+ 
+                 return {
+                     id: order.orderId,
+@@ -350,6 +353,9 @@ const Orders = () => {
+                         itemTotal: productSubtotal,
+                         sellerDiscount,
+                         commission,
++                        commissionGst,
++                        tcs,
++                        tcsRate: Number(bd.tcsRate || 0),
+                         sellerPayout,
+                         tax: order.pricing?.taxTotal || 0,
+                         grandTotal: Number(bd.grandTotal || order.pricing?.total || 0),
+@@ -1652,6 +1658,18 @@ const Orders = () => {
+                                                                 <span className="font-black">-₹{Number(selectedOrder.bill.commission).toFixed(2)}</span>
+                                                             </div>
+                                                         )}
++                                                        {Number(selectedOrder.bill?.commissionGst || 0) > 0 && (
++                                                            <div className="flex justify-between text-xs text-slate-500">
++                                                                <span className="font-bold">GST on Commission (18%)</span>
++                                                                <span className="font-black">-₹{Number(selectedOrder.bill.commissionGst).toFixed(2)}</span>
++                                                            </div>
++                                                        )}
++                                                        {Number(selectedOrder.bill?.tcs || 0) > 0 && (
++                                                            <div className="flex justify-between text-xs text-slate-500">
++                                                                <span className="font-bold">GST TCS ({selectedOrder.bill.tcsRate}%)</span>
++                                                                <span className="font-black">-₹{Number(selectedOrder.bill.tcs).toFixed(2)}</span>
++                                                            </div>
++                                                        )}
+                                                         <div className="h-px bg-primary/10 my-2" />
+                                                         <div className="flex justify-between text-sm">
+                                                             <span className="font-black text-slate-900">Your Settlement Payout</span>
+diff --git a/frontend/src/modules/seller/pages/ProductManagement.jsx b/frontend/src/modules/seller/pages/ProductManagement.jsx
+index 5e43a44..21744ed 100644
+--- a/frontend/src/modules/seller/pages/ProductManagement.jsx
++++ b/frontend/src/modules/seller/pages/ProductManagement.jsx
+@@ -237,7 +237,9 @@ const ProductManagement = () => {
+             salePrice,
+             headerId,
+             categoryId,
+-            subcategoryId
++            subcategoryId,
++            gstRate: formData.gstRate,
++            hsnCode: formData.hsnCode
+           });
+           if (res.data.success) {
+             setSettlementPreview(res.data.result || res.data.results);
+@@ -257,7 +259,7 @@ const ProductManagement = () => {
+     } else {
+       setSettlementPreview(null);
+     }
+-  }, [formData.variants?.[0]?.price, formData.variants?.[0]?.salePrice, formData.header, formData.category, formData.subcategory]);
++  }, [formData.variants?.[0]?.price, formData.variants?.[0]?.salePrice, formData.header, formData.category, formData.subcategory, formData.gstRate, formData.hsnCode]);
+ 
+   const safeProducts = useMemo(
+     () => (Array.isArray(products) ? products : []),
+@@ -1365,6 +1367,12 @@ const ProductManagement = () => {
+                                 <span className="text-rose-500">-₹{settlementPreview.commissionGstAmount?.toLocaleString()}</span>
+                               </div>
+                             )}
++                            {settlementPreview.tcsAmount > 0 && (
++                              <div className="flex justify-between text-xs font-medium text-slate-600">
++                                <span>GST TCS ({settlementPreview.tcsRate}%)</span>
++                                <span className="text-rose-500">-₹{settlementPreview.tcsAmount?.toLocaleString()}</span>
++                              </div>
++                            )}
+                             {settlementPreview.handlingFee > 0 && (
+                               <div className="flex justify-between text-xs font-medium text-slate-600">
+                                 <span>Handling charge</span>
+diff --git a/frontend/src/modules/seller/pages/Transactions.jsx b/frontend/src/modules/seller/pages/Transactions.jsx
+index 4b1ecf1..a9e715c 100644
+--- a/frontend/src/modules/seller/pages/Transactions.jsx
++++ b/frontend/src/modules/seller/pages/Transactions.jsx
+@@ -44,6 +44,12 @@ const GST_FY_OPTIONS = (() => {
+ })();
+ 
+ const GST_REPORT_TYPES = [
++  {
++    id: "seller_tcs",
++    label: "My TCS Statement",
++    desc: "GST TCS withheld from your payouts, by month, net of returns",
++    icon: HiOutlineBanknotes,
++  },
+   {
+     id: "seller_sales",
+     label: "My Sales GST",

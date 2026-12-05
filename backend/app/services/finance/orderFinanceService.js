@@ -30,6 +30,7 @@ import {
 import { invalidateDeliveryCaches } from "../delivery/deliveryEarningsService.js";
 import { createGstTransactionsForOrder } from "../gst/gstTransactionService.js";
 import logger from "../logger.js";
+import { recordRiderEarningTransaction } from "./riderEarningTransaction.js";
 
 function toOrderIdQuery(orderOrId) {
   if (!orderOrId) return null;
@@ -807,6 +808,19 @@ export async function handleCodUpiQrFinance(
   }
 }
 
+/** After commit, and never allowed to fail the settlement; any later settlement retries it. */
+async function recordRiderEarning(order) {
+  try {
+    await recordRiderEarningTransaction(order);
+  } catch (err) {
+    logger.error("Rider earning transaction could not be recorded", {
+      scope: "FINANCE",
+      orderId: order.orderId,
+      error: err.message,
+    });
+  }
+}
+
 export async function settleDeliveredOrder(orderOrId, { actorId = null } = {}) {
   const session = await mongoose.startSession();
   try {
@@ -835,14 +849,29 @@ export async function settleDeliveredOrder(orderOrId, { actorId = null } = {}) {
     const sellerAlreadyCredited =
       order.financeFlags?.sellerSettlementCredited &&
       ["COMPLETED", "NOT_APPLICABLE"].includes(order.settlementStatus?.sellerPayout);
-    if (order.financeFlags?.deliveredSettlementApplied && sellerAlreadyCredited) {
+    // Tracked apart from deliveredSettlementApplied: a rider can be attached after the order was
+    // first settled (e.g. admin forced "delivered", then assigned the rider).
+    const riderPayoutOutstanding =
+      Boolean(order.deliveryBoy) &&
+      !order.financeFlags?.riderPayoutQueued &&
+      order.settlementStatus?.riderPayout !== "COMPLETED" &&
+      roundCurrency(order.paymentBreakdown?.riderPayoutTotal || 0) > 0;
+
+    if (
+      order.financeFlags?.deliveredSettlementApplied &&
+      sellerAlreadyCredited &&
+      !riderPayoutOutstanding
+    ) {
       await session.commitTransaction();
+      await recordRiderEarning(order);
       return order;
     }
 
     await createPendingSellerPayout(order, { session, actorId });
-    if (!order.financeFlags?.deliveredSettlementApplied) {
+    if (!order.financeFlags?.deliveredSettlementApplied || riderPayoutOutstanding) {
       await createPendingRiderPayout(order, { session, actorId });
+    }
+    if (!order.financeFlags?.deliveredSettlementApplied) {
       await creditAdminEarning(order, { session, actorId });
     }
 
@@ -855,6 +884,7 @@ export async function settleDeliveredOrder(orderOrId, { actorId = null } = {}) {
 
     await order.save({ session });
     await session.commitTransaction();
+    await recordRiderEarning(order);
 
     // Customer Unreachable module: a pending charge carried by this order is recovered
     // (admin earning only). Non-blocking — must never break settlement.
