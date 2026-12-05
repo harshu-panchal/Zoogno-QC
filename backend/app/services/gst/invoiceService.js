@@ -24,10 +24,12 @@ import Order from "../../models/order.js";
 import Seller from "../../models/seller.js";
 import User from "../../models/customer.js";
 import { roundCurrency } from "../../utils/money.js";
+import { orderLineSale } from "../../utils/lineGst.js";
 import { escapeRegExp } from "../admin/shared/sellerAdminUtils.js";
 import logger from "../logger.js";
 import {
   computeTaxBreakdown,
+  computeInclusiveTaxBreakdown,
   stateCodeFromGstin,
   stateNameFromCode,
 } from "./gstConfigService.js";
@@ -191,51 +193,49 @@ function resolveSellerStateCode(seller) {
  * corrections brief, that document must show NO GST, HSN or tax breakup at all - just the
  * plain product value - so tax is never computed for it, not merely hidden at render time.
  */
-function buildLine({ item, index, unitPrice, quantity, sellerStateCode, posCode, includeTax = true }) {
-  const price = roundCurrency(unitPrice || 0);
-  const qty = quantity || 1;
-  const taxableValue = roundCurrency(price * qty);
+function buildLine({ item, index, sale, sellerStateCode, posCode, includeTax = true }) {
+  const common = {
+    productId: item?.product,
+    productName: item?.name,
+    quantity: sale.quantity,
+    unitPrice: roundCurrency(sale.grossValue / (sale.quantity || 1)),
+    grossValue: sale.grossValue,
+    discountAmount: sale.discount,
+    lineItemIndex: index,
+  };
 
   if (!includeTax) {
     return {
-      productId: item?.product,
-      productName: item?.name,
+      ...common,
       hsnSac: "",
-      quantity: qty,
-      unitPrice: price,
-      taxableValue,
+      taxableValue: sale.netValue,
       gstRate: 0,
       cgstAmount: 0,
       sgstAmount: 0,
       igstAmount: 0,
       gstAmount: 0,
-      lineTotal: taxableValue,
-      lineItemIndex: index,
+      lineTotal: sale.netValue,
     };
   }
 
-  const gstRate = item?.gstRate || 0;
-  const tax = computeTaxBreakdown({
+  // The price already contains the GST, so the line total is what the customer was charged.
+  const tax = computeInclusiveTaxBreakdown({
     supplierStateCode: sellerStateCode,
     posCode,
-    taxableValue,
-    gstRate,
+    grossValue: sale.netValue,
+    gstRate: sale.gstRate,
     customerGstin: null,
   });
   return {
-    productId: item?.product,
-    productName: item?.name,
+    ...common,
     hsnSac: item?.hsnCode || "",
-    quantity: qty,
-    unitPrice: price,
-    taxableValue,
-    gstRate,
+    taxableValue: tax.taxableValue,
+    gstRate: sale.gstRate,
     cgstAmount: tax.cgstAmount,
     sgstAmount: tax.sgstAmount,
     igstAmount: tax.igstAmount,
     gstAmount: tax.gstAmount,
     lineTotal: tax.invoiceTotal,
-    lineItemIndex: index,
   };
 }
 
@@ -309,8 +309,7 @@ export async function issueInvoiceForOrder(
     buildLine({
       item,
       index,
-      unitPrice: item.price,
-      quantity: item.quantity,
+      sale: orderLineSale(order, index),
       sellerStateCode,
       posCode,
       includeTax,
@@ -572,12 +571,16 @@ export async function issueCreditNoteForOrder(
     // Never credit more than was invoiced for the line.
     const quantity = Math.min(Number(ri.quantity) || 0, Number(item.quantity) || 0);
     if (quantity <= 0) continue;
+    const sale = orderLineSale(order, idx, quantity);
+    if (ri.price != null && Number(ri.price) !== Number(item.price)) {
+      sale.grossValue = roundCurrency(Number(ri.price) * quantity);
+      sale.netValue = roundCurrency(Math.max(0, sale.grossValue - sale.discount));
+    }
     lines.push(
       buildLine({
         item,
         index: idx,
-        unitPrice: ri.price ?? item.price,
-        quantity,
+        sale,
         sellerStateCode: original.sellerStateCode,
         posCode: original.placeOfSupplyCode || "",
         includeTax,

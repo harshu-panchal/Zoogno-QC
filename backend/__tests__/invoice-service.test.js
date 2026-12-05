@@ -209,9 +209,10 @@ describe("issueInvoiceForOrder", () => {
       sellerGstin: "21ABCDE1234F1Z5",
     });
     // 2 x 100 @18% + 1 x 50 @5%
-    expect(invoice.taxableValue).toBe(250);
-    expect(invoice.gstAmount).toBe(38.5);
-    expect(invoice.grandTotal).toBe(288.5);
+    // 200 at 18% and 50 at 5%, both GST-inclusive: the invoice totals what the customer paid.
+    expect(invoice.taxableValue).toBe(217.11);
+    expect(invoice.gstAmount).toBe(32.89);
+    expect(invoice.grandTotal).toBe(250);
     expect(invoice.lines).toHaveLength(2);
   });
 
@@ -452,7 +453,7 @@ describe("credit notes", () => {
     expect(note.sellerDocNo.length).toBeLessThanOrEqual(16);
     // only the returned item, not the whole invoice: 1 x 100 @18%
     expect(note.lines).toHaveLength(1);
-    expect(note).toMatchObject({ taxableValue: 100, cgstAmount: 9, sgstAmount: 9, gstAmount: 18, grandTotal: 118 });
+    expect(note).toMatchObject({ taxableValue: 84.75, cgstAmount: 7.63, sgstAmount: 7.62, gstAmount: 15.25, grandTotal: 100 });
   });
 
   test("do not disturb the invoice series", async () => {
@@ -486,7 +487,7 @@ describe("credit notes", () => {
       returnItems: [{ itemIndex: 0, product: order.items[0].product, quantity: 99, price: 100 }],
     });
     expect(note.lines[0].quantity).toBe(2); // the invoice had 2
-    expect(note.taxableValue).toBe(200);
+    expect(note.taxableValue).toBe(169.49);
   });
 
   test("match items by product when itemIndex is absent", async () => {

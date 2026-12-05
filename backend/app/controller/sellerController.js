@@ -23,6 +23,7 @@ import {
 } from "../services/sellerVerificationService.js";
 import {
   generateSellerSalesGstCsv,
+  generateGstRateSummaryCsv,
   generateSellerTcsCsv,
   generateSellerCommissionCsv,
   generateSettlementReportCsv,
@@ -481,6 +482,7 @@ export const verifyBankUpdateOtp = async (req, res) => {
 const SELLER_GST_REPORT_GENERATORS = {
   seller_sales: { fn: generateSellerSalesGstCsv, name: "My_Sales_GST" },
   seller_tcs: { fn: generateSellerTcsCsv, name: "My_TCS" },
+  gst_rate_summary: { fn: generateGstRateSummaryCsv, name: "My_GST_Rate_Summary" },
   documents_issued: { fn: generateDocumentsIssuedCsv, name: "My_Documents_Issued" },
   commission: { fn: generateSellerCommissionCsv, name: "Commission_Invoice_GST" },
   settlement: { fn: generateSettlementReportCsv, name: "Settlement_Report" },
@@ -503,6 +505,8 @@ export const downloadSellerGstReportController = async (req, res) => {
       startDate,
       endDate,
       sellerId: req.user.id,
+      // Zoogno's own fees and commission rows carry the seller id too; a seller sees only sales.
+      productSalesOnly: true,
     };
 
     const csv = await generator.fn(params);

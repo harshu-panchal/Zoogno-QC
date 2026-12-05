@@ -1,4 +1,5 @@
 import { jsPDF } from "jspdf";
+import { getLineGst } from "./orderGst";
 import { format } from "date-fns";
 import QRCode from 'qrcode';
 
@@ -104,7 +105,14 @@ export const generateInvoicePdf = async (order, settings = {}, returnDocOnly = f
   
   doc.setFontSize(18);
   doc.setTextColor(0, 0, 0);
-  doc.text("Tax Invoice", pageWidth - 15, 25, { align: "right" });
+  // An unregistered / composition seller may not show GST on their bill.
+  const sellerStatus = order?.seller?.gstStatus;
+  const lineGst = (order?.items || []).map((_, index) => getLineGst(order, index));
+  const isBillOfSupply = sellerStatus
+    ? sellerStatus !== "REGISTERED"
+    : lineGst.length > 0 && lineGst.every((line) => line.recorded && !line.applicable);
+  const documentTitle = isBillOfSupply ? "Bill of Supply" : "Tax Invoice";
+  doc.text(documentTitle, pageWidth - 15, 25, { align: "right" });
 
   // Draw main border rect
   const marginX = 10;
@@ -201,11 +209,11 @@ export const generateInvoicePdf = async (order, settings = {}, returnDocOnly = f
   const issued = order?.invoice;
   const invoiceLines = issued?.sellerInvoiceNo
     ? [
-        `Tax Invoice No: ${issued.sellerInvoiceNo}`,
+        `${documentTitle} No: ${issued.sellerInvoiceNo}`,
         `Zoogno Ref No: ${issued.zoognoRefNo || "-"}`,
         ...(issued.status === "CANCELLED" ? ["Status: CANCELLED"] : []),
       ]
-    : ["Tax Invoice No: Not available", "Zoogno Ref No: Not available"];
+    : [`${documentTitle} No: Not available`, "Zoogno Ref No: Not available"];
   const splitInvoiceNum = invoiceLines.flatMap((line) =>
     doc.splitTextToSize(line, pageWidth - vLineX - 12),
   );
@@ -350,22 +358,20 @@ export const generateInvoicePdf = async (order, settings = {}, returnDocOnly = f
     
     const desc = variantName ? `${baseDesc} (${variantName})` : baseDesc;
     const upc = item.upcNumber || prod.upcNumber || "-";
-    const hsn = item.hsnCode || prod.hsnCode || "-";
+    const hsn = isBillOfSupply ? "-" : item.hsnCode || prod.hsnCode || "-";
     const qty = item.quantity || item.qty || 1;
     const sellingPrice = item.price || 0;
     const originalMrp = item.mrp || sellingPrice;
-    const itemDiscount = (originalMrp - sellingPrice) * qty;
-    const totalItemPrice = item.totalPrice || (sellingPrice * qty);
-    
-    // Dynamic tax based on item.gstRate (default 18% if not present)
-    const itemGstRate = item.gstRate !== undefined ? item.gstRate : 18;
-    const taxRate = itemGstRate / 100;
-    const halfTaxRate = taxRate / 2;
-    const halfTaxPercentage = (itemGstRate / 2).toFixed(2);
-    
-    const taxableValue = totalItemPrice / (1 + taxRate);
-    const cgstInr = (taxableValue * halfTaxRate);
-    const sgstInr = (taxableValue * halfTaxRate);
+
+    // The price already includes GST: back it out at the rate saved with the order.
+    const gst = lineGst[index];
+    const showTax = !isBillOfSupply && gst.recorded && gst.applicable;
+    const itemDiscount = Math.max(0, originalMrp - sellingPrice) * qty + gst.discount;
+    const totalItemPrice = gst.net;
+    const taxableValue = showTax ? gst.taxable : gst.net;
+    const halfTaxPercentage = showTax ? (gst.rate / 2).toFixed(2) : "-";
+    const cgstInr = showTax ? gst.cgst : 0;
+    const sgstInr = showTax ? gst.sgst : 0;
 
     totalQty += qty;
     totalAmount += totalItemPrice;
@@ -401,105 +407,6 @@ export const generateInvoicePdf = async (order, settings = {}, returnDocOnly = f
     doc.line(marginX, tableRowsY, pageWidth - marginX, tableRowsY);
   });
   
-  // ----------------------------------------------------
-  // SECTION 3B: Extra Charges (Handling, Delivery, Surge)
-  // ----------------------------------------------------
-  const deliveryFee = Number(order?.pricing?.deliveryFee || order?.paymentBreakdown?.deliveryFeeCharged || 0);
-  const handlingFee = Number(order?.pricing?.handlingFee || order?.paymentBreakdown?.handlingFeeCharged || order?.bill?.handlingFee || 0);
-  const platformFee = Number(order?.pricing?.platformFee || order?.paymentBreakdown?.platformFeeCharged || order?.bill?.platformFee || 0);
-  const surgeCharge = Number(order?.pricing?.surgeCharge || order?.paymentBreakdown?.surgeChargeCharged || 0);
-
-  const extraCharges = [];
-  if (deliveryFee > 0) extraCharges.push({ desc: "Delivery Fee", amount: deliveryFee, hsn: settings?.hsnCodes?.delivery || "996813" });
-  if (handlingFee > 0) extraCharges.push({ desc: "Handling Fee", amount: handlingFee, hsn: settings?.hsnCodes?.handling || "996711" });
-  if (platformFee > 0) extraCharges.push({ desc: "Platform Fee", amount: platformFee, hsn: "996711" });
-  if (surgeCharge > 0) extraCharges.push({ desc: "Surge Charge", amount: surgeCharge, hsn: settings?.hsnCodes?.surge || "999999" });
-
-  extraCharges.forEach((charge, index) => {
-    const qty = 1;
-    const mrp = charge.amount;
-    const taxRate = 0.18; // 18% standard GST for services
-    const taxableValue = mrp / (1 + taxRate);
-    const cgstInr = (taxableValue * 0.09);
-    const sgstInr = (taxableValue * 0.09);
-
-    totalQty += qty;
-    totalAmount += mrp;
-    totalCgst += cgstInr;
-    totalSgst += sgstInr;
-
-    const rowH = 6;
-    
-    // Sr. no
-    doc.text(`${items.length + index + 1}`, cols[0].x + 1, tableRowsY + 5);
-    // HSN Code
-    doc.text(charge.hsn, cols[1].x + 1, tableRowsY + 5);
-    // UPC Number
-    doc.text("-", cols[2].x + 1, tableRowsY + 5);
-    // Item Description
-    doc.text(charge.desc, cols[3].x + 1, tableRowsY + 5);
-    // MRP
-    doc.text(mrp.toFixed(2), cols[4].x + 1, tableRowsY + 5);
-    // Discount
-    doc.text("0.00", cols[5].x + 1, tableRowsY + 5);
-    // Qty
-    doc.text(`${qty}`, cols[6].x + 1, tableRowsY + 5);
-    // Taxable Value
-    doc.text(taxableValue.toFixed(2), cols[7].x + 1, tableRowsY + 5);
-    // CGST (%)
-    doc.text("9.00", cols[8].x + 1, tableRowsY + 5);
-    // CGST (INR)
-    doc.text(cgstInr.toFixed(2), cols[9].x + 1, tableRowsY + 5);
-    // SGST (%)
-    doc.text("9.00", cols[10].x + 1, tableRowsY + 5);
-    // SGST (INR)
-    doc.text(sgstInr.toFixed(2), cols[11].x + 1, tableRowsY + 5);
-    // Total
-    doc.text(mrp.toFixed(2), cols[12].x + 1, tableRowsY + 5);
-
-    cols.forEach(col => {
-      doc.line(col.x, tableRowsY, col.x, tableRowsY + rowH);
-    });
-    doc.line(pageWidth - marginX, tableRowsY, pageWidth - marginX, tableRowsY + rowH);
-
-    tableRowsY += rowH;
-    doc.line(marginX, tableRowsY, pageWidth - marginX, tableRowsY);
-  });
-
-  // Driver Tip
-  if (order.pricing?.tip) {
-     const tipVal = order.pricing.tip;
-     totalAmount += tipVal;
-     const rowH = 6;
-     doc.text("Driver Tip", cols[3].x + 1, tableRowsY + 4);
-     doc.text(tipVal.toFixed(2), cols[12].x + 1, tableRowsY + 4);
-     
-     cols.forEach(col => {
-       doc.line(col.x, tableRowsY, col.x, tableRowsY + rowH);
-     });
-     doc.line(pageWidth - marginX, tableRowsY, pageWidth - marginX, tableRowsY + rowH);
-     
-     tableRowsY += rowH;
-     doc.line(marginX, tableRowsY, pageWidth - marginX, tableRowsY);
-  }
-
-  // Discount
-  if (order.pricing?.discount) {
-     const discountVal = order.pricing.discount;
-     totalAmount -= discountVal;
-     const rowH = 6;
-     doc.text("Discount", cols[3].x + 1, tableRowsY + 4);
-     doc.text(`-${discountVal.toFixed(2)}`, cols[12].x + 1, tableRowsY + 4);
-     
-     cols.forEach(col => {
-       doc.line(col.x, tableRowsY, col.x, tableRowsY + rowH);
-     });
-     doc.line(pageWidth - marginX, tableRowsY, pageWidth - marginX, tableRowsY + rowH);
-     
-     tableRowsY += rowH;
-     doc.line(marginX, tableRowsY, pageWidth - marginX, tableRowsY);
-  }
-
   // Total Row
   const totalRowH = 6;
   doc.setFont("helvetica", "bold");
@@ -533,6 +440,12 @@ export const generateInvoicePdf = async (order, settings = {}, returnDocOnly = f
   doc.rect(marginX, startY, contentWidth, tableRowsY - startY + wordsH);
   
   currentY = tableRowsY + wordsH + 5;
+
+  if (!isBillOfSupply && lineGst.some((line) => !line.recorded)) {
+    doc.setFontSize(7);
+    doc.text("GST rate was not recorded for this order, so no tax split is shown.", marginX + 2, currentY - 1);
+    currentY += 3;
+  }
 
   // ----------------------------------------------------
   // SECTION 5: Footer / Platform Info

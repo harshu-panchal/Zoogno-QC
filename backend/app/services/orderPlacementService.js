@@ -74,7 +74,7 @@ function mapOrderItemsForPersistence(hydratedItems = []) {
     variantName: String(item.variantName || item.variantSku || item.variantSlot || "").trim() || undefined,
     image: item.image || "",
     hsnCode: item.hsnCode,
-    gstRate: item.gstRate,
+    gstRate: item.productGstRate,
     upcNumber: item.upcNumber,
   }));
 }

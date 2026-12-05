@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useSettings } from '@core/context/SettingsContext';
 import { generateInvoicePdf } from '@/shared/utils/invoiceGenerator';
 import { generateAdminInvoicePdf } from '@/shared/utils/adminInvoiceGenerator';
+import { getLineGst, getServiceGstRate, splitInclusive } from '@/shared/utils/orderGst';
 
 const InvoiceModal = ({ isOpen, onClose, order }) => {
     const { settings } = useSettings();
@@ -25,11 +26,19 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
         unreachableCharge: order.pricing?.unreachableCharge || order.paymentBreakdown?.unreachableChargeCharged || 0,
         grandTotal: order.pricing?.total || order.paymentBreakdown?.grandTotal || order.bill?.grandTotal || 0,
     };
-    const items = (order.items || []).map(item => ({
+    const items = (order.items || []).map((item, index) => ({
+        gst: getLineGst(order, index),
         name: item.product?.name || item.name || 'Product',
         qty: item.quantity || item.qty || 1,
         price: item.price || 0,
     }));
+    const sum = (values) => values.reduce((total, value) => total + value, 0);
+    const productGst = sum(items.map(item => (item.gst.recorded && item.gst.applicable ? item.gst.gst : 0)));
+    const feeGst = sum(
+        [['deliveryFee', bill.deliveryFee], ['handlingFee', bill.handlingFee], ['platformFee', bill.platformFee]]
+            .map(([key, amount]) => splitInclusive(amount, getServiceGstRate(order, key)).gst),
+    );
+    const productGstMissing = items.some(item => !item.gst.recorded);
 
     const handlePrint = () => {
         window.print();
@@ -115,7 +124,14 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
                                         <tbody className="divide-y divide-slate-50">
                                             {items.map((item, idx) => (
                                                 <tr key={idx}>
-                                                    <td className="px-4 py-3 text-slate-700 font-medium break-words">{item.name}</td>
+                                                    <td className="px-4 py-3 text-slate-700 font-medium break-words">
+                                                        {item.name}
+                                                        {item.gst.recorded && item.gst.applicable && (
+                                                            <span className="block text-xs text-slate-400 font-normal">
+                                                                GST {item.gst.rate}%: ₹{item.gst.gst.toFixed(2)} on ₹{item.gst.taxable.toFixed(2)}
+                                                            </span>
+                                                        )}
+                                                    </td>
                                                     <td className="px-4 py-3 text-slate-500 text-right">{item.qty}</td>
                                                     <td className="px-4 py-3 text-slate-800 font-bold text-right whitespace-nowrap">₹{item.price}</td>
                                                 </tr>
@@ -187,6 +203,10 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
                                         <span>Total Paid</span>
                                         <span>₹{bill.grandTotal}</span>
                                     </div>
+                                    <p className="text-xs text-slate-400">
+                                        Prices include GST. Products: ₹{productGst.toFixed(2)}, fees: ₹{feeGst.toFixed(2)}.
+                                        {productGstMissing && ' Product GST was not recorded for some items.'}
+                                    </p>
                                 </div>
                             </div>
 

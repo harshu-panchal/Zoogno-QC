@@ -10,6 +10,7 @@
  *  - Tax amount computation (IGST vs CGST+SGST split)
  */
 
+import { splitInclusive } from "../../utils/lineGst.js";
 import Setting from "../../models/setting.js";
 import Counter from "../../models/counter.js";
 import {
@@ -151,6 +152,21 @@ export function isUnionTerritory(stateCode) {
  * @param {string} customerGstin - Customer's GSTIN (if B2B)
  * @returns {object} Tax breakdown
  */
+export function computeInclusiveTaxBreakdown({ supplierStateCode, posCode, grossValue, gstRate, customerGstin }) {
+  const { taxableValue, gstAmount } = splitInclusive(grossValue, gstRate);
+  const base = computeTaxBreakdown({ supplierStateCode, posCode, taxableValue, gstRate, customerGstin });
+  const cgstAmount = base.isInterState ? 0 : roundCurrency(gstAmount / 2);
+  return {
+    ...base,
+    taxableValue,
+    igstAmount: base.isInterState ? gstAmount : 0,
+    cgstAmount,
+    sgstAmount: base.isInterState ? 0 : roundCurrency(gstAmount - cgstAmount),
+    gstAmount,
+    invoiceTotal: roundCurrency(grossValue || 0),
+  };
+}
+
 export function computeTaxBreakdown({ supplierStateCode, posCode, taxableValue, gstRate, customerGstin }) {
   const isInterState = supplierStateCode && posCode && supplierStateCode !== posCode;
   const isUT = isUnionTerritory(posCode);

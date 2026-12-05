@@ -45,6 +45,12 @@ const GST_FY_OPTIONS = (() => {
 
 const GST_REPORT_TYPES = [
   {
+    id: "gst_rate_summary",
+    label: "My GST by Rate",
+    desc: "Taxable value and GST on your sales for each GST rate and month, net of returns",
+    icon: HiOutlineBanknotes,
+  },
+  {
     id: "seller_tcs",
     label: "My TCS Statement",
     desc: "GST TCS withheld from your payouts, by month, net of returns",

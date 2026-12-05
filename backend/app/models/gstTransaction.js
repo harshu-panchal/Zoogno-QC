@@ -147,6 +147,10 @@ const gstTransactionSchema = new mongoose.Schema(
     unit: { type: String, default: "NOS" },
 
     // ── Tax Amounts (all in INR, 2 decimal places) ─────────────────────────────
+    // GST-inclusive value before the seller's discount. Absent on rows written when GST was
+    // still added on top of the price.
+    grossValue: { type: Number },
+    discountAmount: { type: Number },
     taxableValue: { type: Number, default: 0 },
     gstRate: { type: Number, default: 0 },      // Total GST rate %
 

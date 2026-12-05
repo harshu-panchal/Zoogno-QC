@@ -19,7 +19,8 @@ import {
   roundCurrency,
 } from "../../utils/money.js";
 import { getOrCreateFinanceSettings } from "./financeSettingsService.js";
-import { computeCommissionGstAmount } from "../../utils/commissionGst.js";
+import { computeCommissionGstAmount, resolveCommissionGstRate } from "../../utils/commissionGst.js";
+import { computeSellerLineGst } from "../../utils/lineGst.js";
 import { computeSellerTcs } from "../../utils/sellerTcs.js";
 
 function toObjectIdString(value) {
@@ -617,7 +618,8 @@ export async function generateOrderPaymentBreakdown({
 
   // The seller bears the GST on the commission, the GST TCS and any discount they fund. Netted
   // here, when the amount is frozen on the order, because settlement must never rewrite it.
-  const commissionGstAmount = computeCommissionGstAmount(adminProductCommissionTotal);
+  const commissionGstRate = resolveCommissionGstRate(effectiveSettings.gstConfig?.commissionGstRate);
+  const commissionGstAmount = computeCommissionGstAmount(adminProductCommissionTotal, commissionGstRate);
   const tcs = computeSellerTcs({
     lineItems: lineItems.map((line, idx) => ({
       itemSubtotal: line.itemSubtotal,
@@ -631,6 +633,19 @@ export async function generateOrderPaymentBreakdown({
   // Frozen per line, for the GSTR records and for reversing TCS on a partial return.
   lineItems.forEach((line, idx) => Object.assign(line, tcs.lines[idx]));
   const { tcsRate, tcsAmount, tcsTaxableValue, tcsExclusionReason } = tcs;
+  // The GST inside each line's price, for the invoice, the GST ledger and the reports.
+  const lineGst = computeSellerLineGst({
+    lineItems: lineItems.map((line, idx) => ({
+      itemSubtotal: line.itemSubtotal,
+      gstRate: normalizedItems[idx].productGstRate,
+    })),
+    seller: sellerTaxProfile,
+    gstConfig: effectiveSettings.gstConfig,
+    sellerFundedDiscount: resolvedSellerFunded,
+  });
+  lineItems.forEach((line, idx) =>
+    Object.assign(line, lineGst[idx], { hsnCode: normalizedItems[idx].hsnCode || "" }),
+  );
   const sellerPayoutTotal = roundCurrency(
     Math.max(0, sellerPayoutBeforeOffer - resolvedSellerFunded - commissionGstAmount - tcsAmount),
   );
@@ -744,6 +759,12 @@ export async function generateOrderPaymentBreakdown({
   return {
     sellerId: sellerIds[0],
     lineItems,
+    commissionGstRate,
+    serviceGstRates: {
+      platformFee: effectiveSettings.gstConfig?.platformFeeGstRate ?? 18,
+      deliveryFee: effectiveSettings.gstConfig?.deliveryFeeGstRate ?? 18,
+      handlingFee: effectiveSettings.gstConfig?.handlingFeeGstRate ?? 18,
+    },
     currency: "INR",
     productSubtotal,
     mrpSubtotal,

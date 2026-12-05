@@ -14,6 +14,7 @@
  */
 
 import GstTransaction from "../../models/gstTransaction.js";
+import Order from "../../models/order.js";
 import Invoice from "../../models/invoice.js";
 import { buildGstFilter } from "./gstTransactionService.js";
 import { buildInvoiceFilter } from "./invoiceService.js";
@@ -233,6 +234,7 @@ export async function generateSellerSalesGstCsv(params = {}) {
     "Order_Status", "Settlement_ID", "Settlement_Status",
     // Appended (not inserted) so every existing column keeps its position for CA tooling.
     "Zoogno_Ref_No", "Invoice_Status",
+    "Value_Before_Discount", "Seller_Discount",
   ];
 
   let totQty = 0, totTv = 0, totIgst = 0, totCgst = 0, totSgst = 0, totCess = 0, totGst = 0, totInv = 0, totTcs = 0;
@@ -296,6 +298,8 @@ export async function generateSellerSalesGstCsv(params = {}) {
       t.settlementStatus,
       t.zoognoRefNo || "",
       t.supplierInvoiceNo ? "ISSUED" : "NOT_ISSUED_PRE_DUAL_NUMBERING",
+      t.grossValue == null ? "" : fmtAmt(t.grossValue),
+      t.discountAmount == null ? "" : fmtAmt(t.discountAmount),
     ];
   });
 
@@ -314,6 +318,181 @@ export async function generateSellerSalesGstCsv(params = {}) {
 
   const mainCsv = buildCsv(headers, rows);
   return mainCsv + "\n\n" + buildHsnSummaryCsv(txns);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MONEY BREAKDOWN - rate-wise GST totals, and where each order's money went
+// ─────────────────────────────────────────────────────────────────────────────
+
+const PRODUCT_TXN_TYPES = ["SELLER_PRODUCT_SALE", "CREDIT_NOTE", "DEBIT_NOTE"];
+const SUPPLY_LABELS = {
+  ZOOGNO_SERVICE_SALE: "Zoogno fees",
+  ZOOGNO_SELLER_COMMISSION: "Zoogno commission",
+};
+
+/** Rows written before GST was backed out of the price have no grossValue; keep them visible. */
+const gstBasis = (txn) => (txn.grossValue == null ? "OLD_RECORD" : "CURRENT");
+
+const GST_RATE_FIELDS = [
+  ["taxPeriod", "Tax_Period"], ["supply", "Supply"], ["gstRate", "GST_Rate"],
+  ["taxableValue", "Taxable_Value"], ["cgst", "CGST"], ["sgst", "SGST_UTGST"], ["igst", "IGST"],
+  ["gstTotal", "Total_GST"], ["totalValue", "Value_Including_GST"], ["basis", "Record_Basis"],
+];
+
+export async function getGstRateSummaryRows(params = {}) {
+  const filter = buildGstFilter(params);
+  delete filter.txnType;
+  if (params.productSalesOnly) filter.txnType = { $in: PRODUCT_TXN_TYPES };
+
+  const txns = await GstTransaction.find(filter).sort({ taxPeriodDate: 1 }).lean();
+  const groups = new Map();
+  for (const t of txns) {
+    const supply = SUPPLY_LABELS[t.txnType] || "Product sales";
+    const gstRate = Number(t.gstRate || 0);
+    const basis = gstBasis(t);
+    const key = `${t.taxPeriod}|${supply}|${gstRate}|${basis}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        taxPeriod: t.taxPeriod, supply, gstRate, basis,
+        taxableValue: 0, cgst: 0, sgst: 0, igst: 0, gstTotal: 0, totalValue: 0,
+      });
+    }
+    const group = groups.get(key);
+    // Returns reduce the period's sales.
+    const sign = t.txnType === "CREDIT_NOTE" ? -1 : 1;
+    const add = (field, value) => {
+      group[field] = roundCurrency(group[field] + sign * Number(value || 0));
+    };
+    add("taxableValue", t.taxableValue);
+    add("cgst", t.cgstAmount);
+    add("sgst", t.sgstAmount);
+    add("igst", t.igstAmount);
+    add("gstTotal", t.gstAmount);
+    add("totalValue", t.invoiceTotal);
+  }
+  return [...groups.values()];
+}
+
+const MONEY_FIELDS = [
+  ["taxPeriod", "Tax_Period"], ["orderId", "Order_ID"], ["sellerName", "Seller_Name"],
+  ["sellerGstin", "Seller_GSTIN"],
+  ["productValue", "Product_Value"], ["sellerDiscount", "Seller_Discount"],
+  ["productTaxable", "Product_Taxable_Value"], ["productCgst", "Product_CGST"],
+  ["productSgst", "Product_SGST"], ["productIgst", "Product_IGST"],
+  ["rateWise", "Product_GST_Rate_Wise"],
+  ["feesValue", "Zoogno_Fees"], ["feesTaxable", "Fees_Taxable_Value"], ["feesGst", "Fees_GST"],
+  ["tip", "Rider_Tip"], ["platformDiscount", "Zoogno_Funded_Discount"],
+  ["otherCharges", "Other_Charges_Or_Difference"], ["customerPaid", "Customer_Paid"],
+  ["commission", "Commission"], ["commissionGst", "Commission_GST"], ["tcs", "TCS"],
+  ["sellerPayout", "Seller_Payout"], ["riderPayout", "Rider_Payout"],
+  ["returnedValue", "Returned_Value"], ["returnedGst", "Returned_GST"],
+  ["basis", "Record_Basis"],
+];
+
+export async function getMoneyBreakdownRows(params = {}) {
+  const filter = buildGstFilter(params);
+  delete filter.txnType;
+  // An order's rows can fall in different periods (invoice date vs delivery date), so pick the
+  // orders with the filter and then read all of each order's rows.
+  const orderIds = await GstTransaction.find(filter).distinct("orderId");
+  if (!orderIds.length) return [];
+
+  const [txns, orders] = await Promise.all([
+    GstTransaction.find({ status: "ACTIVE", orderId: { $in: orderIds } })
+      .sort({ taxPeriodDate: 1, orderRefId: 1, lineItemIndex: 1 })
+      .lean(),
+    Order.find({ _id: { $in: orderIds } }).select("paymentBreakdown").lean(),
+  ]);
+  const breakdowns = new Map(orders.map((o) => [String(o._id), o.paymentBreakdown || {}]));
+
+  const byOrder = new Map();
+  for (const t of txns) {
+    const key = String(t.orderId);
+    if (!byOrder.has(key)) byOrder.set(key, []);
+    byOrder.get(key).push(t);
+  }
+
+  const sum = (list, pick) => roundCurrency(list.reduce((acc, t) => acc + Number(pick(t) || 0), 0));
+
+  return [...byOrder.entries()].map(([key, list]) => {
+    const b = breakdowns.get(key) || {};
+    const sales = list.filter((t) => t.txnType === "SELLER_PRODUCT_SALE");
+    const fees = list.filter((t) => t.txnType === "ZOOGNO_SERVICE_SALE");
+    const returns = list.filter((t) => t.txnType === "CREDIT_NOTE");
+    const head = sales[0] || list[0];
+
+    const rates = new Map();
+    for (const t of sales) {
+      const rate = Number(t.gstRate || 0);
+      const entry = rates.get(rate) || { taxable: 0, gst: 0 };
+      entry.taxable = roundCurrency(entry.taxable + Number(t.taxableValue || 0));
+      entry.gst = roundCurrency(entry.gst + Number(t.gstAmount || 0));
+      rates.set(rate, entry);
+    }
+
+    const productNet = sum(sales, (t) => t.invoiceTotal);
+    const feesValue = sum(fees, (t) => t.invoiceTotal);
+    const sellerDiscount = sum(sales, (t) => t.discountAmount);
+    const platformDiscount = roundCurrency(
+      b.platformFundedDiscount ??
+        Math.max(0, Number(b.discountTotal || 0) - Number(b.sellerFundedDiscount || 0)),
+    );
+    const tip = roundCurrency(b.tipTotal || 0);
+    const customerPaid = roundCurrency(b.grandTotal || 0);
+
+    return {
+      taxPeriod: head.taxPeriod,
+      orderId: head.orderRefId,
+      sellerName: head.sellerName || "",
+      sellerGstin: head.sellerGstin || "",
+      productValue: sum(sales, (t) => t.grossValue ?? t.invoiceTotal),
+      sellerDiscount,
+      productTaxable: sum(sales, (t) => t.taxableValue),
+      productCgst: sum(sales, (t) => t.cgstAmount),
+      productSgst: sum(sales, (t) => t.sgstAmount),
+      productIgst: sum(sales, (t) => t.igstAmount),
+      rateWise: [...rates.entries()]
+        .map(([rate, v]) => `${rate}%: taxable ${v.taxable} + GST ${v.gst}`)
+        .join("; "),
+      feesValue,
+      feesTaxable: sum(fees, (t) => t.taxableValue),
+      feesGst: sum(fees, (t) => t.gstAmount),
+      tip,
+      platformDiscount,
+      otherCharges: roundCurrency(customerPaid - (productNet + feesValue + tip - platformDiscount)),
+      customerPaid,
+      commission: roundCurrency(b.adminProductCommissionTotal || 0),
+      commissionGst: roundCurrency(b.commissionGstAmount || 0),
+      tcs: roundCurrency(b.tcsAmount || 0),
+      sellerPayout: roundCurrency(b.sellerPayoutTotal || 0),
+      riderPayout: roundCurrency(b.riderPayoutTotal || 0),
+      returnedValue: sum(returns, (t) => t.invoiceTotal),
+      returnedGst: sum(returns, (t) => t.gstAmount),
+      basis: list.some((t) => gstBasis(t) === "OLD_RECORD") ? "OLD_RECORD" : "CURRENT",
+    };
+  });
+}
+
+const COMPUTED_REPORTS = {
+  gst_rate_summary: { rows: getGstRateSummaryRows, fields: GST_RATE_FIELDS },
+  money_breakdown: { rows: getMoneyBreakdownRows, fields: MONEY_FIELDS },
+};
+
+async function computedReportCsv(reportType, params) {
+  const { rows, fields } = COMPUTED_REPORTS[reportType];
+  const data = await rows(params);
+  return buildCsv(
+    fields.map(([, header]) => header),
+    data.map((row) => fields.map(([key]) => row[key])),
+  );
+}
+
+export async function generateGstRateSummaryCsv(params = {}) {
+  return computedReportCsv("gst_rate_summary", params);
+}
+
+export async function generateMoneyBreakdownCsv(params = {}) {
+  return computedReportCsv("money_breakdown", params);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1138,7 +1317,7 @@ export async function generateCaPackage(params = {}) {
   const period = params.taxPeriod || "ALL";
   const dirName = `ZOOGNO_GST_${fy}_${period}`.replace(/\s+/g, "_");
 
-  const [sellerSales, serviceInvoice, commission, commissionSummary, sellerWiseCommissionSummary, settlement, reconciliation] = await Promise.all([
+  const [sellerSales, serviceInvoice, commission, commissionSummary, sellerWiseCommissionSummary, settlement, reconciliation, rateSummary, moneyBreakdown] = await Promise.all([
     generateSellerSalesGstCsv(params),
     generateZoognoServiceInvoiceCsv(params),
     generateSellerCommissionCsv(params),
@@ -1146,6 +1325,8 @@ export async function generateCaPackage(params = {}) {
     generateSellerWiseCommissionSummaryCsv(params),
     generateSettlementReportCsv(params),
     generateGstReconciliationCsv(params),
+    generateGstRateSummaryCsv(params),
+    generateMoneyBreakdownCsv(params),
   ]);
 
   return {
@@ -1158,6 +1339,8 @@ export async function generateCaPackage(params = {}) {
       { name: "Seller_Wise_Commission_Summary.csv", content: sellerWiseCommissionSummary },
       { name: "Seller_Settlement.csv", content: settlement },
       { name: "GST_Reconciliation_Summary.csv", content: reconciliation },
+      { name: "GST_Rate_Summary.csv", content: rateSummary },
+      { name: "Order_Money_Breakdown.csv", content: moneyBreakdown },
     ],
   };
 }
@@ -1510,6 +1693,13 @@ export async function generateGstReportJson(reportType, params = {}) {
     return { reportType, generatedAt, sellers, grandTotals };
   }
 
+  const computed = COMPUTED_REPORTS[reportType];
+  if (computed) {
+    const rows = await computed.rows(params);
+    const fields = computed.fields.map(([key, label]) => ({ key, label }));
+    return { reportType, generatedAt, fields, totals: sumNumericFields(rows), rows };
+  }
+
   if (reportType === "seller_tcs") {
     const rows = await getSellerTcsRows(params);
     const fields = SELLER_TCS_FIELDS.map(([key, label]) => ({ key, label }));
@@ -1524,7 +1714,7 @@ export async function generateGstReportJson(reportType, params = {}) {
 /** JSON equivalent of generateCaPackage: every report bundled as structured data in one object. */
 export async function generateCaPackageJson(params = {}) {
   const reportTypes = [
-    "seller_sales", "documents_issued", "service_invoice", "commission",
+    "seller_sales", "gst_rate_summary", "money_breakdown", "documents_issued", "service_invoice", "commission",
     "commission_summary", "seller_commission_summary", "settlement", "reconciliation",
   ];
   const results = await Promise.all(reportTypes.map((rt) => generateGstReportJson(rt, params)));

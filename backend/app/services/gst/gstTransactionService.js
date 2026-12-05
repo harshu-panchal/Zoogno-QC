@@ -29,6 +29,7 @@ import {
   computeFinancialYear,
   computeTaxPeriod,
   computeTaxBreakdown,
+  computeInclusiveTaxBreakdown,
   stateCodeFromGstin,
   stateNameFromCode,
   nextInvoiceNumber,
@@ -40,7 +41,11 @@ import {
   GST_SERVICE_TYPE,
   INVOICE_SERIES,
   INVOICE_ISSUE_TRIGGER,
+  TAX_DOCUMENT_KIND,
+  SELLER_GST_STATUS,
+  COMMISSION_GST_RATE_PERCENT,
 } from "../../constants/finance.js";
+import { orderLineSale, isSellerSupplyTaxable } from "../../utils/lineGst.js";
 import { issueInvoiceForOrder, issueCreditNoteForOrder } from "./invoiceService.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -205,15 +210,22 @@ async function buildSellerProductSaleDocs(ctx) {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const gstTxnId = await nextGstTxnId(saleFinancialYear);
-    const price = roundCurrency(item.price || 0);
-    const qty = item.quantity || 1;
-    const taxableValue = roundCurrency(price * qty);
-    const gstRate = item.gstRate || 0;
+    const sale = orderLineSale(order, i);
+    const qty = sale.quantity;
+    // Follows the issued document where there is one, so the ledger and the invoice agree.
+    const registered = invoice
+      ? invoice.documentKind === TAX_DOCUMENT_KIND.TAX_INVOICE
+      : ctx.sellerGstStatus === SELLER_GST_STATUS.REGISTERED;
+    const taxable = isSellerSupplyTaxable({
+      gstStatus: registered ? SELLER_GST_STATUS.REGISTERED : SELLER_GST_STATUS.UNREGISTERED,
+      ecoTaxMechanism: ctx.sellerEcoMechanism,
+    });
+    const gstRate = taxable ? sale.gstRate : 0;
 
-    const taxBreak = computeTaxBreakdown({
+    const taxBreak = computeInclusiveTaxBreakdown({
       supplierStateCode: ctx.sellerStateCode,
       posCode: ctx.posCode,
-      taxableValue,
+      grossValue: sale.netValue,
       gstRate,
       customerGstin: ctx.customerGstin,
     });
@@ -278,8 +290,8 @@ async function buildSellerProductSaleDocs(ctx) {
       unit: "NOS",
 
       // Tax
-      taxableValue,
-      gstRate,
+      grossValue: sale.grossValue,
+      discountAmount: sale.discount,
       ...taxBreak,
       cessRate: 0,
       cessAmount: 0,
@@ -324,8 +336,8 @@ async function buildZoognoServiceDocs(ctx) {
       serviceType: GST_SERVICE_TYPE.PLATFORM_FEE,
       sacCode: gstConfig.platformFeeSac,
       sacDescription: gstConfig.platformFeeDescription,
-      taxableValue: platformFee,
-      gstRate: gstConfig.platformFeeGstRate,
+      amount: platformFee,
+      gstRate: breakdown.serviceGstRates?.platformFee ?? gstConfig.platformFeeGstRate,
     });
   }
 
@@ -336,8 +348,8 @@ async function buildZoognoServiceDocs(ctx) {
       serviceType: GST_SERVICE_TYPE.DELIVERY_FEE,
       sacCode: gstConfig.deliveryFeeSac,
       sacDescription: gstConfig.deliveryFeeDescription,
-      taxableValue: deliveryFee,
-      gstRate: gstConfig.deliveryFeeGstRate,
+      amount: deliveryFee,
+      gstRate: breakdown.serviceGstRates?.deliveryFee ?? gstConfig.deliveryFeeGstRate,
     });
   }
 
@@ -348,8 +360,8 @@ async function buildZoognoServiceDocs(ctx) {
       serviceType: GST_SERVICE_TYPE.HANDLING_FEE,
       sacCode: gstConfig.handlingFeeSac,
       sacDescription: gstConfig.handlingFeeDescription,
-      taxableValue: handlingFee,
-      gstRate: gstConfig.handlingFeeGstRate,
+      amount: handlingFee,
+      gstRate: breakdown.serviceGstRates?.handlingFee ?? gstConfig.handlingFeeGstRate,
     });
   }
 
@@ -357,10 +369,10 @@ async function buildZoognoServiceDocs(ctx) {
     const gstTxnId = await nextGstTxnId(financialYear);
 
     // Zoogno is the supplier for service invoices
-    const taxBreak = computeTaxBreakdown({
+    const taxBreak = computeInclusiveTaxBreakdown({
       supplierStateCode: ctx.zoognoStateCode,
       posCode: ctx.posCode,
-      taxableValue: line.taxableValue,
+      grossValue: line.amount,
       gstRate: line.gstRate,
       customerGstin: ctx.customerGstin,
     });
@@ -414,8 +426,8 @@ async function buildZoognoServiceDocs(ctx) {
       sacDescription: line.sacDescription,
 
       // Tax
-      taxableValue: line.taxableValue,
-      gstRate: line.gstRate,
+      grossValue: line.amount,
+      discountAmount: 0,
       ...taxBreak,
       cessRate: 0,
       cessAmount: 0,
@@ -453,12 +465,17 @@ async function buildCommissionDoc(ctx) {
   const gstTxnId = await nextGstTxnId(financialYear);
   const commissionInvoiceNo = await nextInvoiceNumber(INVOICE_SERIES.ZOOGNO_COMMISSION, financialYear);
 
+  // The rate actually deducted from the payout wins over today's configuration.
+  const commissionGstRate =
+    breakdown.commissionGstRate ??
+    (breakdown.commissionGstAmount > 0 ? COMMISSION_GST_RATE_PERCENT : gstConfig.commissionGstRate);
+
   // Zoogno charges seller: Zoogno's state is supplier state, seller's state is recipient state
   const taxBreak = computeTaxBreakdown({
     supplierStateCode: ctx.zoognoStateCode,
     posCode: ctx.sellerStateCode || ctx.zoognoStateCode,
     taxableValue: commissionValue,
-    gstRate: gstConfig.commissionGstRate,
+    gstRate: commissionGstRate,
     customerGstin: ctx.sellerGstin, // Seller may be registered (B2B)
   });
 
@@ -512,8 +529,11 @@ async function buildCommissionDoc(ctx) {
     sacDescription: gstConfig.commissionDescription,
 
     // Tax
+    // Commission is charged to the seller with GST on top.
+    grossValue: taxBreak.invoiceTotal,
+    discountAmount: 0,
     taxableValue: commissionValue,
-    gstRate: gstConfig.commissionGstRate,
+    gstRate: commissionGstRate,
     ...taxBreak,
     cessRate: 0,
     cessAmount: 0,
@@ -644,6 +664,8 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
       unit: orig.unit,
 
       // Taxes come from the credit-note document itself so both records always agree.
+      grossValue: line.grossValue,
+      discountAmount: line.discountAmount,
       taxableValue: line.taxableValue,
       gstRate: line.gstRate,
       cgstRate: orig.cgstRate,
@@ -662,6 +684,7 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
       // Returned goods reduce the net supplies TCS is reported on. Kept in separate fields so
       // existing totals that add up tcsAmount are not inflated by adjustments.
       ...tcsReversalFor(orig, line.quantity),
+      ...operatorTaxReversalFor(orig, line),
 
       settlementStatus: "NOT_APPLICABLE",
       generatedBy: "SYSTEM",
@@ -672,6 +695,26 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
     await GstTransaction.insertMany(docs, session ? { session } : {});
   }
   return { note, created };
+}
+
+/**
+ * Section 9(5) with an unregistered seller: the seller's credit note is a bill of supply with no
+ * tax, but Zoogno did report tax on the sale, so reverse the matching share of that.
+ */
+function operatorTaxReversalFor(original, line) {
+  if (!original.gstAmount || line.gstAmount || !original.quantity) return {};
+  const ratio = Math.min(1, Number(line.quantity || 0) / original.quantity);
+  const part = (value) => roundCurrency((value || 0) * ratio);
+  return {
+    taxableValue: part(original.taxableValue),
+    refundValue: part(original.taxableValue),
+    gstRate: original.gstRate,
+    cgstAmount: part(original.cgstAmount),
+    sgstAmount: part(original.sgstAmount),
+    igstAmount: part(original.igstAmount),
+    gstAmount: part(original.gstAmount),
+    invoiceTotal: part(original.invoiceTotal),
+  };
 }
 
 function tcsReversalFor(original, returnedQuantity) {

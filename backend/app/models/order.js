@@ -302,6 +302,13 @@ const orderSchema = new mongoose.Schema(
       // 18% GST on adminProductCommissionTotal (see COMMISSION_GST_RATE_PERCENT), already
       // netted out of sellerPayoutTotal when the order is placed; kept for audit/visibility.
       commissionGstAmount: { type: Number, default: 0 },
+      // Rates in force when the order was priced; null on older orders.
+      commissionGstRate: { type: Number, default: null },
+      serviceGstRates: {
+        platformFee: { type: Number },
+        deliveryFee: { type: Number },
+        handlingFee: { type: Number },
+      },
       // GST TCS (s.52) withheld from sellerPayoutTotal, with the rate used.
       tcsRate: { type: Number, default: 0 },
       tcsAmount: { type: Number, default: 0 },

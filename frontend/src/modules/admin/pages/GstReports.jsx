@@ -27,6 +27,20 @@ const FY_OPTIONS = (() => {
 
 const REPORT_TYPES = [
   {
+    id: "money_breakdown",
+    label: "Order Money Breakdown",
+    desc: "Per order: product value, rate-wise GST, fees and their GST, commission, TCS and payouts",
+    color: "#059669",
+    icon: "💰",
+  },
+  {
+    id: "gst_rate_summary",
+    label: "GST Rate-wise Summary",
+    desc: "Taxable value and CGST/SGST/IGST for each GST rate and month, net of returns",
+    color: "#2563eb",
+    icon: "📐",
+  },
+  {
     id: "seller_tcs",
     label: "Seller-wise TCS (Section 52)",
     desc: "TCS withheld per seller and month, net of returns, split IGST/CGST/SGST",

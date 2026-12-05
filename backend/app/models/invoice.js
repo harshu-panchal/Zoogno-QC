@@ -29,6 +29,8 @@ const lineSchema = new mongoose.Schema(
     hsnSac: String,
     quantity: Number,
     unitPrice: Number,
+    grossValue: Number,
+    discountAmount: Number,
     taxableValue: Number,
     gstRate: Number,
     cgstAmount: Number,
