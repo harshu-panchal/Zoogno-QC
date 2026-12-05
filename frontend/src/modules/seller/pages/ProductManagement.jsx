@@ -237,7 +237,9 @@ const ProductManagement = () => {
             salePrice,
             headerId,
             categoryId,
-            subcategoryId
+            subcategoryId,
+            gstRate: formData.gstRate,
+            hsnCode: formData.hsnCode
           });
           if (res.data.success) {
             setSettlementPreview(res.data.result || res.data.results);
@@ -257,7 +259,7 @@ const ProductManagement = () => {
     } else {
       setSettlementPreview(null);
     }
-  }, [formData.variants?.[0]?.price, formData.variants?.[0]?.salePrice, formData.header, formData.category, formData.subcategory]);
+  }, [formData.variants?.[0]?.price, formData.variants?.[0]?.salePrice, formData.header, formData.category, formData.subcategory, formData.gstRate, formData.hsnCode]);
 
   const safeProducts = useMemo(
     () => (Array.isArray(products) ? products : []),
@@ -1363,6 +1365,12 @@ const ProductManagement = () => {
                               <div className="flex justify-between text-xs font-medium text-slate-600">
                                 <span>GST on commission (18%)</span>
                                 <span className="text-rose-500">-₹{settlementPreview.commissionGstAmount?.toLocaleString()}</span>
+                              </div>
+                            )}
+                            {settlementPreview.tcsAmount > 0 && (
+                              <div className="flex justify-between text-xs font-medium text-slate-600">
+                                <span>GST TCS ({settlementPreview.tcsRate}%)</span>
+                                <span className="text-rose-500">-₹{settlementPreview.tcsAmount?.toLocaleString()}</span>
                               </div>
                             )}
                             {settlementPreview.handlingFee > 0 && (

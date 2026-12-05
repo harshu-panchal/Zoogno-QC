@@ -98,6 +98,22 @@ const checkoutGroupSchema = new mongoose.Schema(
         type: Number,
         default: 0,
       },
+      offerDiscount: {
+        type: Number,
+        default: 0,
+      },
+      couponDiscount: {
+        type: Number,
+        default: 0,
+      },
+      sellerFundedDiscount: {
+        type: Number,
+        default: 0,
+      },
+      platformFundedDiscount: {
+        type: Number,
+        default: 0,
+      },
       taxTotal: {
         type: Number,
         default: 0,
@@ -115,6 +131,22 @@ const checkoutGroupSchema = new mongoose.Schema(
         default: 0,
       },
       adminProductCommissionTotal: {
+        type: Number,
+        default: 0,
+      },
+      commissionGstAmount: {
+        type: Number,
+        default: 0,
+      },
+      tcsRate: {
+        type: Number,
+        default: 0,
+      },
+      tcsAmount: {
+        type: Number,
+        default: 0,
+      },
+      tcsTaxableValue: {
         type: Number,
         default: 0,
       },

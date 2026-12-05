@@ -492,6 +492,8 @@ export async function getActiveSellersData({
       category: seller.category || "General",
       status: seller.isVerified && seller.isActive ? "active" : "inactive",
       isOnline: seller.isOnline !== false,
+      ecoTaxMechanism: seller.ecoTaxMechanism || "SECTION_52_TCS",
+      gstStatus: seller.gstStatus || "UNREGISTERED",
       verificationStatus: seller.isVerified ? "verified" : "unverified",
       joinedAt,
       joinedDate: new Date(joinedAt).toLocaleDateString("en-GB", {

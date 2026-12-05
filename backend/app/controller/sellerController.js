@@ -3,6 +3,11 @@ import Zone from "../models/zone.js";
 import Product from "../models/product.js";
 import Coupon from "../models/coupon.js";
 import Review from "../models/review.js";
+import BestOfferListing from "../models/bestOfferListing.js";
+import {
+  generateOfferText,
+  isOfferStructurallyActive,
+} from "../services/bestOfferService.js";
 import { distanceMeters } from "../utils/geoUtils.js";
 import { calculateDynamicDeliveryTime } from "./productController.js";
 import { handleResponse } from "../utils/helper.js";
@@ -18,6 +23,7 @@ import {
 } from "../services/sellerVerificationService.js";
 import {
   generateSellerSalesGstCsv,
+  generateSellerTcsCsv,
   generateSellerCommissionCsv,
   generateSettlementReportCsv,
   generateDocumentsIssuedCsv,
@@ -45,10 +51,84 @@ export const getNearbySellers = async (req, res) => {
       coordinates.lat,
       coordinates.lng,
     );
-    const sellers = await Seller.find({ _id: { $in: sellerIds } })
-      .select("shopName storefrontImage shopImage estimatedDeliveryTime preparationTime")
-      .lean();
-    const sellersById = new Map(sellers.map((seller) => [String(seller._id), seller]));
+    if (!sellerIds.length) {
+      return handleResponse(
+        res,
+        200,
+        "Nearby sellers fetched successfully",
+        [],
+      );
+    }
+
+    const [sellers, offerDocs, dishes] = await Promise.all([
+      Seller.find({ _id: { $in: sellerIds } })
+        .select("shopName storefrontImage shopImage estimatedDeliveryTime preparationTime foodType category location ratingAverage ratingCount isOnline address locality city tagline")
+        .lean(),
+      BestOfferListing.find({
+        sellerId: { $in: sellerIds },
+        isEnabled: true,
+        adminStatus: "active",
+      }).lean(),
+      Product.find({
+        sellerId: { $in: sellerIds },
+        status: "active",
+        approvalStatus: "approved",
+        mainImage: { $exists: true, $ne: "" },
+      })
+        .select("sellerId mainImage isFeatured createdAt")
+        .sort({ isFeatured: -1, createdAt: -1 })
+        .lean(),
+    ]);
+
+    const dishesBySeller = new Map();
+    dishes.forEach((dish) => {
+      const sid = String(dish.sellerId);
+      if (!dishesBySeller.has(sid)) dishesBySeller.set(sid, []);
+      const list = dishesBySeller.get(sid);
+      if (list.length < 4 && dish.mainImage) {
+        list.push(dish.mainImage);
+      }
+    });
+
+    const now = new Date();
+    const offerMap = new Map();
+    offerDocs.forEach((doc) => {
+      if (isOfferStructurallyActive(doc, now)) {
+        const text = generateOfferText(doc) || doc.offerText;
+        if (text) offerMap.set(String(doc.sellerId), text);
+      }
+    });
+
+    const sellersById = new Map();
+    sellers.forEach((seller) => {
+      let distanceKm = null;
+      if (
+        coordinates.valid &&
+        Array.isArray(seller.location?.coordinates) &&
+        seller.location.coordinates.length === 2
+      ) {
+        const [sLng, sLat] = seller.location.coordinates;
+        if (sLng !== 0 || sLat !== 0) {
+          const distMeters = distanceMeters(coordinates.lat, coordinates.lng, sLat, sLng);
+          distanceKm = Number((distMeters / 1000).toFixed(1));
+        }
+      }
+      const deliveryTime = calculateDynamicDeliveryTime(coordinates, seller);
+      const offerText = offerMap.get(String(seller._id)) || null;
+
+      const baseImages = [seller.storefrontImage, seller.shopImage].filter(Boolean);
+      const dishImages = dishesBySeller.get(String(seller._id)) || [];
+      const combinedImages = Array.from(new Set([...dishImages, ...baseImages])).filter(Boolean).slice(0, 4);
+
+      sellersById.set(String(seller._id), {
+        ...seller,
+        distanceKm,
+        deliveryTime,
+        offerText,
+        images: combinedImages.length > 0 ? combinedImages : [seller.shopImage || seller.storefrontImage].filter(Boolean),
+      });
+    });
+
     const nearbySellers = sellerIds.map((id) => sellersById.get(String(id))).filter(Boolean);
 
     return handleResponse(
@@ -400,6 +480,7 @@ export const verifyBankUpdateOtp = async (req, res) => {
 // platform-wide reconciliation working) stay admin-only.
 const SELLER_GST_REPORT_GENERATORS = {
   seller_sales: { fn: generateSellerSalesGstCsv, name: "My_Sales_GST" },
+  seller_tcs: { fn: generateSellerTcsCsv, name: "My_TCS" },
   documents_issued: { fn: generateDocumentsIssuedCsv, name: "My_Documents_Issued" },
   commission: { fn: generateSellerCommissionCsv, name: "Commission_Invoice_GST" },
   settlement: { fn: generateSettlementReportCsv, name: "Settlement_Report" },
@@ -508,16 +589,31 @@ export const getStorefrontDetails = async (req, res) => {
     }
     const deliveryTime = calculateDynamicDeliveryTime(coords, seller);
 
-    // 2. Fetch coupons applicable
+    // 2. Fetch coupons applicable and seller's active structured Best Offer
     const now = new Date();
-    const coupons = await Coupon.find({
-      isActive: true,
-      $or: [{ startDate: { $exists: false } }, { startDate: { $lte: now } }],
-      $or: [{ expiryDate: { $exists: false } }, { expiryDate: { $gte: now } }],
-    })
-      .select("code title description discountType discountValue maxDiscount minOrderValue")
-      .limit(6)
-      .lean();
+    const [coupons, bestOfferDoc] = await Promise.all([
+      Coupon.find({
+        isActive: true,
+        $or: [{ startDate: { $exists: false } }, { startDate: { $lte: now } }],
+        $or: [{ expiryDate: { $exists: false } }, { expiryDate: { $gte: now } }],
+      })
+        .select("code title description discountType discountValue maxDiscount minOrderValue")
+        .limit(6)
+        .lean(),
+      BestOfferListing.findOne({ sellerId: seller._id }).lean(),
+    ]);
+
+    const activeOffer =
+      bestOfferDoc && isOfferStructurallyActive(bestOfferDoc, now)
+        ? {
+            offerText: generateOfferText(bestOfferDoc) || bestOfferDoc.offerText,
+            discountType: bestOfferDoc.discountType,
+            discountValue: bestOfferDoc.discountValue,
+            maxDiscount: bestOfferDoc.maxDiscount ?? null,
+            minOrderValue: bestOfferDoc.minOrderValue || 0,
+            newUsersOnly: Boolean(bestOfferDoc.newUsersOnly),
+          }
+        : null;
 
     // 3. Fetch latest approved customer reviews for this seller
     const reviews = await Review.find({ sellerId: seller._id, status: "approved" })
@@ -532,14 +628,19 @@ export const getStorefrontDetails = async (req, res) => {
       status: "active",
       approvalStatus: "approved",
     })
-      .select("name slug description price salePrice stock mainImage foodPreference weight ratingAverage ratingCount categoryId isFeatured tags")
+      .select("name slug description price salePrice stock mainImage foodPreference weight ratingAverage ratingCount categoryId isFeatured tags sellerId variants isOutOfStock")
       .populate("categoryId", "name")
       .sort({ isFeatured: -1, createdAt: -1 })
       .lean();
 
     // Group products by category
+    const sellerSummary = {
+      _id: seller._id,
+      shopName: seller.shopName || seller.name || "Store",
+    };
     const categoryMap = new Map();
     products.forEach((p) => {
+      p.sellerId = sellerSummary;
       const catName = p.categoryId?.name || "Recommended";
       if (!categoryMap.has(catName)) {
         categoryMap.set(catName, []);
@@ -559,6 +660,7 @@ export const getStorefrontDetails = async (req, res) => {
         deliveryTime,
       },
       coupons,
+      activeOffer,
       reviews,
       categories,
       totalProducts: products.length,

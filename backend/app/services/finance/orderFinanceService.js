@@ -4,7 +4,6 @@ import User from "../../models/customer.js";
 import Transaction from "../../models/transaction.js";
 import {
   COD_COLLECTION_METHOD,
-  COMMISSION_GST_RATE_PERCENT,
   LEDGER_DIRECTION,
   LEDGER_TRANSACTION_TYPE,
   ORDER_PAYMENT_STATUS,
@@ -13,6 +12,7 @@ import {
   PAYOUT_TYPE,
 } from "../../constants/finance.js";
 import { addMoney, roundCurrency } from "../../utils/money.js";
+import { computeCommissionGstAmount } from "../../utils/commissionGst.js";
 import { getCodDueAmount } from "../../utils/codAmount.js";
 import { computeReturnWindowDates } from "../../utils/returnWindow.js";
 import { createLedgerEntry } from "./ledgerService.js";
@@ -29,6 +29,7 @@ import {
 } from "./payoutService.js";
 import { invalidateDeliveryCaches } from "../delivery/deliveryEarningsService.js";
 import { createGstTransactionsForOrder } from "../gst/gstTransactionService.js";
+import { refundOfferBudgetForCancelledOrder } from "../bestOfferService.js";
 import logger from "../logger.js";
 import { recordRiderEarningTransaction } from "./riderEarningTransaction.js";
 
@@ -156,15 +157,7 @@ export function freezeFinancialSnapshot(order, breakdown) {
   return order;
 }
 
-/**
- * 18% GST on the admin's product commission (see COMMISSION_GST_RATE_PERCENT) — this is
- * a tax the seller owes Zoogno on the commission service, deducted from the seller's
- * payout. Computed at settlement time, not at pricing time.
- */
-export function computeCommissionGstAmount(commissionBase) {
-  const base = Math.max(Number(commissionBase) || 0, 0);
-  return roundCurrency((base * COMMISSION_GST_RATE_PERCENT) / 100);
-}
+export { computeCommissionGstAmount };
 
 export async function createPendingSellerPayout(order, { session, actorId } = {}) {
   if (!order?.seller) return null;
@@ -1146,6 +1139,7 @@ export async function reverseOrderFinanceOnCancellation(
     );
 
     await order.save({ session });
+    await refundOfferBudgetForCancelledOrder(order._id, { session });
     await session.commitTransaction();
     return order;
   } catch (error) {

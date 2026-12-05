@@ -41,6 +41,7 @@ import PromoMarquee from "../components/home/PromoMarquee";
 import QuickCategorySlider from "../components/home/QuickCategorySlider";
 import LowestPriceSection from "../components/home/LowestPriceSection";
 import ShopByStoreSection from "../components/shared/ShopByStoreSection";
+import MoreRestaurantsSection from "../components/home/MoreRestaurantsSection";
 import BestOffersSection from "../components/home/BestOffersSection";
 import OfferSections from "../components/home/OfferSections";
 import LottieLoader from '@/shared/components/ui/LottieLoader';
@@ -596,7 +597,7 @@ const Home = () => {
   };
 
   return (
-    <div className={`min-h-screen pt-[190px] md:pt-[250px] ${products.length === 0 && !isLoading ? "bg-white" : "bg-[#F5F7F8]"}`}>
+    <div className={cn("min-h-screen home-content-pt pt-[190px] md:pt-[250px] transition-[padding-top] duration-200", products.length === 0 && !isLoading ? "bg-white" : "bg-[#F5F7F8]")}>
       <SEO title="Home" description="Welcome to our store" />
       {showLocationModal && (
         <LocationPermissionModal onComplete={() => setShowLocationModal(false)} />
@@ -677,6 +678,7 @@ const Home = () => {
           {!isHeaderCategory && (
             <>
               <ShopByStoreSection sellers={nearbySellers} />
+              <MoreRestaurantsSection sellers={nearbySellers} />
               <OfferSections sections={offerSections} />
             </>
           )}

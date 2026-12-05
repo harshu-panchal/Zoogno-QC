@@ -99,6 +99,7 @@ const normalizeSeller = (seller) => {
     tradeLicenseNumber: seller.tradeLicenseNumber || "N/A",
     gstin: seller.gstin || "N/A",
     gstStatus: seller.gstStatus || "UNREGISTERED",
+    ecoTaxMechanism: seller.ecoTaxMechanism || "SECTION_52_TCS",
     documents: seller.documents || {},
     isOnline: seller.isOnline !== false,
     storefrontImage: seller.storefrontImage || null,
@@ -239,6 +240,17 @@ const ActiveSellers = () => {
       setSelectedSeller(prev => prev ? { ...prev, isOnline: !currentStatus } : null);
     } catch (err) {
       toast.error(err.response?.data?.message || "Failed to update store status");
+    }
+  };
+
+  const handleTaxTreatmentChange = async (id, ecoTaxMechanism) => {
+    try {
+      await adminApi.updateSellerTaxTreatment(id, { ecoTaxMechanism });
+      toast.success("GST treatment updated. It applies to new orders.");
+      setRefreshTick(v => v + 1);
+      setSelectedSeller(prev => prev ? { ...prev, ecoTaxMechanism } : null);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to update GST treatment");
     }
   };
 
@@ -768,6 +780,19 @@ const ActiveSellers = () => {
                           <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">GSTIN</span>
                           <span className="text-xs font-bold text-slate-700">{selectedSeller.gstin}</span>
                         </div>
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">GST Treatment (TCS)</span>
+                          <select
+                            value={selectedSeller.ecoTaxMechanism}
+                            onChange={(e) => handleTaxTreatmentChange(selectedSeller.id, e.target.value)}
+                            className="text-xs font-bold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5"
+                          >
+                            <option value="SECTION_52_TCS">Goods seller: Section 52 (TCS if GST registered)</option>
+                            <option value="SECTION_9_5">Restaurant service: Section 9(5) (no TCS)</option>
+                            <option value="NORMAL_SUPPLY">Normal supply (no TCS)</option>
+                            <option value="NOT_APPLICABLE">Not applicable (no TCS)</option>
+                          </select>
+                        </label>
 
                         {Object.entries(selectedSeller.documents).length > 0 && (
                           <div className="mt-2 pt-3 border-t border-slate-100 flex flex-col gap-2">

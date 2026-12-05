@@ -11,6 +11,8 @@ import { handleResponse } from "../utils/helper.js";
 import { getOrCreateFinanceSettings } from "../services/finance/financeSettingsService.js";
 import { computeCommissionGstAmount } from "../services/finance/orderFinanceService.js";
 import getPagination from "../utils/pagination.js";
+import { computeSellerTcs } from "../utils/sellerTcs.js";
+import Seller from "../models/seller.js";
 import {
   parseCustomerCoordinates,
   getNearbySellerIdsForCustomer,
@@ -36,6 +38,10 @@ import {
   resolveProductApprovalStatus,
   sellerEditRequiresModeration,
 } from "../services/productModerationService.js";
+import {
+  assertSellerPriceNotLockedForOffer,
+  buildUpdatedPriceHistory,
+} from "../services/bestOfferService.js";
 
 export function calculateDynamicDeliveryTime(coords, sellerInfo) {
   if (!sellerInfo) return "8-15 mins";
@@ -885,6 +891,10 @@ export const createProduct = async (req, res) => {
       }
     }
     Object.assign(productData, moderationUpdate);
+    productData.priceHistory = buildUpdatedPriceHistory([], {
+      price: productData.price,
+      salePrice: productData.salePrice,
+    });
 
     const product = await Product.create(productData);
 
@@ -958,6 +968,24 @@ export const updateProduct = async (req, res) => {
 
     if (!product) {
       return handleResponse(res, 404, "Product not found or unauthorized");
+    }
+
+    try {
+      await assertSellerPriceNotLockedForOffer({
+        sellerId: product.sellerId,
+        existingProduct: product,
+        incomingData: productData,
+        role,
+      });
+    } catch (lockErr) {
+      return handleResponse(res, lockErr.statusCode || 400, lockErr.message);
+    }
+
+    if (productData.price !== undefined || productData.salePrice !== undefined) {
+      productData.priceHistory = buildUpdatedPriceHistory(product.priceHistory, {
+        price: productData.price !== undefined ? productData.price : product.price,
+        salePrice: productData.salePrice !== undefined ? productData.salePrice : product.salePrice,
+      });
     }
 
 
@@ -1381,7 +1409,7 @@ export const rejectProduct = async (req, res) => {
 ================================ */
 export const getSettlementPreview = async (req, res) => {
   try {
-    const { price, salePrice, headerId, categoryId, subcategoryId } = req.body;
+    const { price, salePrice, headerId, categoryId, subcategoryId, gstRate, hsnCode } = req.body;
     const effectivePrice = Number(salePrice) > 0 ? Number(salePrice) : Number(price);
 
     if (!effectivePrice || effectivePrice <= 0) {
@@ -1443,9 +1471,16 @@ export const getSettlementPreview = async (req, res) => {
        ? commissionConfig
        : resolveCommissionConfig(category);
 
-    // Bank settlement amount is Customer Price minus commission and GST on that commission
+    const seller = await Seller.findById(req.user.id).select("gstStatus gstin ecoTaxMechanism").lean();
+    const { tcsRate, tcsAmount } = computeSellerTcs({
+      lineItems: [{ itemSubtotal: effectivePrice, gstRate: gstRate ?? 18, hsnCode }],
+      seller,
+      gstConfig: effectiveSettings.gstConfig,
+    });
+
+    // Bank settlement amount is Customer Price minus commission, GST on it and GST TCS
     const bankSettlementAmount = Number(
-      (effectivePrice - commissionFee - commissionGstAmount).toFixed(2),
+      (effectivePrice - commissionFee - commissionGstAmount - tcsAmount).toFixed(2),
     );
 
     return handleResponse(res, 200, "Settlement breakdown preview", {
@@ -1453,6 +1488,8 @@ export const getSettlementPreview = async (req, res) => {
       commissionFee,
       commissionPercentage: uiCommissionConfig.value ?? uiCommissionConfig.adminCommissionValue ?? 0,
       commissionGstAmount,
+      tcsRate,
+      tcsAmount,
       handlingFee,
       bankSettlementAmount,
     });

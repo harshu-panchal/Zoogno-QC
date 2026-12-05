@@ -142,12 +142,13 @@ const CustomerLayout = ({ children, showHeader: showHeaderProp, fullHeight = fal
     const finalShowFooterMessageMobile = showFooterMessage && !isProductDetailOpen;
 
     const skipSafeAreaBottom = skipSafeAreaBottomRoutes.includes(path);
+    const isFixedHeaderPage = path === '/' || path === '/categories';
 
     return (
         <div 
             className={cn(
                 "min-h-screen bg-slate-50 flex flex-col font-sans",
-                !isStorePage && "max-md:[padding-top:max(env(safe-area-inset-top),_32px)]",
+                !isFixedHeaderPage && !isStorePage && "max-md:[padding-top:max(env(safe-area-inset-top),_32px)]",
                 !skipSafeAreaBottom && "max-md:[padding-bottom:max(env(safe-area-inset-bottom),_32px)]",
             )}
         >

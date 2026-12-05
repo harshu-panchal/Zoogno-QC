@@ -263,14 +263,50 @@ const orderSchema = new mongoose.Schema(
       unreachableChargeCharged: { type: Number, default: 0 },
       tipTotal: { type: Number, default: 0 },
       discountTotal: { type: Number, default: 0 },
+      offerDiscount: { type: Number, default: 0 },
+      couponDiscount: { type: Number, default: 0 },
+      sellerFundedDiscount: { type: Number, default: 0 },
+      platformFundedDiscount: { type: Number, default: 0 },
+      platformFundedOfferDiscount: { type: Number, default: 0 },
+      platformFundedCouponDiscount: { type: Number, default: 0 },
+      offerBudgetSpent: { type: Number, default: 0 },
+      offerBudgetRefunded: { type: Boolean, default: false },
+      offerSnapshot: {
+        offerId: { type: mongoose.Schema.Types.ObjectId, ref: "BestOfferListing", default: null },
+        offerText: { type: String, default: "" },
+        discountType: { type: String, default: null },
+        discountValue: { type: Number, default: 0 },
+        maxDiscount: { type: Number, default: null },
+        minOrderValue: { type: Number, default: 0 },
+        sellerPct: { type: Number, default: 100 },
+        platformPct: { type: Number, default: 0 },
+        commissionBase: { type: String, default: "discounted" },
+        budgetDateKey: { type: String, default: null },
+      },
+      couponSnapshot: {
+        couponId: { type: mongoose.Schema.Types.ObjectId, ref: "Coupon", default: null },
+        code: { type: String, default: null },
+        discountAmount: { type: Number, default: 0 },
+      },
+      discountRefundSnapshot: {
+        reversedTotal: { type: Number, default: 0 },
+        sellerShareReversed: { type: Number, default: 0 },
+        platformShareReversed: { type: Number, default: 0 },
+        refundRatio: { type: Number, default: 0 },
+        reversedAt: { type: Date, default: null },
+      },
       taxTotal: { type: Number, default: 0 },
       grandTotal: { type: Number, default: 0 },
       sellerPayoutTotal: { type: Number, default: 0 },
       adminProductCommissionTotal: { type: Number, default: 0 },
-      // 18% GST on adminProductCommissionTotal (see COMMISSION_GST_RATE_PERCENT), deducted
-      // from the seller's payout at settlement time. Already netted out of
-      // sellerPayoutTotal above once settlement has run; kept here for audit/visibility.
+      // 18% GST on adminProductCommissionTotal (see COMMISSION_GST_RATE_PERCENT), already
+      // netted out of sellerPayoutTotal when the order is placed; kept for audit/visibility.
       commissionGstAmount: { type: Number, default: 0 },
+      // GST TCS (s.52) withheld from sellerPayoutTotal, with the rate used.
+      tcsRate: { type: Number, default: 0 },
+      tcsAmount: { type: Number, default: 0 },
+      tcsTaxableValue: { type: Number, default: 0 },
+      tcsExclusionReason: { type: String, default: null },
       riderPayoutBase: { type: Number, default: 0 },
       riderPayoutDistance: { type: Number, default: 0 },
       riderPayoutBonus: { type: Number, default: 0 },
