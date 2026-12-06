@@ -69,7 +69,7 @@ export const CartProvider = ({ children }) => {
         const product = item.productId;
         if (!product) return null;
         const variantKey = String(item.variantSku || "").trim();
-        const { price, salePrice, variantName } = resolveVariantPricing(product, variantKey);
+        const { price, salePrice, variantName, stock } = resolveVariantPricing(product, variantKey);
         return {
           ...product,
           id: product?._id, // Normalize ID
@@ -79,6 +79,7 @@ export const CartProvider = ({ children }) => {
           variantName,
           price,
           salePrice,
+          stock,
           image: product?.mainImage, // Handle mapping for frontend
         };
       })
@@ -87,11 +88,13 @@ export const CartProvider = ({ children }) => {
 
   const resolveVariantPricing = (product, variantSku = "") => {
     const normalizedKey = String(variantSku || "").trim();
+    const fallbackStock = product?.stock !== undefined ? Number(product.stock) : 0;
     if (!normalizedKey) {
       return {
         price: Number(product?.price || 0),
         salePrice: Number(product?.salePrice || 0),
         variantName: "",
+        stock: fallbackStock,
       };
     }
 
@@ -105,6 +108,7 @@ export const CartProvider = ({ children }) => {
       price: Number(hit?.price || product?.price || 0),
       salePrice: Number(hit?.salePrice || 0),
       variantName: String(hit?.name || "").trim(),
+      stock: hit && hit.stock !== undefined ? Number(hit.stock) : fallbackStock,
     };
   };
 
@@ -177,18 +181,18 @@ export const CartProvider = ({ children }) => {
       }
     }
 
-    const availableStock = product.stock !== undefined ? product.stock : 0;
+    const variantSku = String(product?.variantSku || product?.variantName || "").trim();
+    const id = product.id || product._id;
+    const key = `${id}::${variantSku || ""}`;
+    const { price, salePrice, variantName, stock } = resolveVariantPricing(product, variantSku);
+
+    const availableStock = stock !== undefined ? stock : 0;
     const isOutOfStock = product.isOutOfStock || availableStock === 0;
 
     if (isOutOfStock) {
       showToast(`${product.name} is currently out of stock.`, "error");
       return;
     }
-
-    const variantSku = String(product?.variantSku || product?.variantName || "").trim();
-    const id = product.id || product._id;
-    const key = `${id}::${variantSku || ""}`;
-    const { price, salePrice, variantName } = resolveVariantPricing(product, variantSku);
 
     // Optimistic UI update for instant feedback
     setCart((prev) => {
@@ -212,6 +216,7 @@ export const CartProvider = ({ children }) => {
           variantName,
           price,
           salePrice,
+          stock: availableStock,
           quantity: 1,
           image: product.image || product.mainImage,
         },

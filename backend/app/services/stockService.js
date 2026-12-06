@@ -47,7 +47,7 @@ export async function reserveStockForItems({
           stock: { $gte: item.quantity },
           variants: {
             $elemMatch: {
-              sku: variantSku,
+              $or: [{ sku: variantSku }, { name: variantSku }],
               stock: { $gte: item.quantity },
             },
           },
@@ -143,7 +143,10 @@ export async function releaseReservedStockForOrder(order, { session = null, reas
     if (variantSku) {
       bulkOps.push({
         updateOne: {
-          filter: { _id: item.product, "variants.sku": variantSku },
+          filter: {
+            _id: item.product,
+            variants: { $elemMatch: { $or: [{ sku: variantSku }, { name: variantSku }] } },
+          },
           update: {
             $inc: {
               stock: item.quantity,

@@ -962,7 +962,7 @@ const CheckoutPage = () => {
     }
 
     const snap = pricingPreview?.offerSnapshot;
-    const offerKey = `${snap?.offerId || "store"}:${offerDiscount}`;
+    const offerKey = String(snap?.offerId || "store");
     if (celebratedAutoOfferRef.current === offerKey) return;
     celebratedAutoOfferRef.current = offerKey;
 

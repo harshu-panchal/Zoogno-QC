@@ -136,13 +136,14 @@ const ProductDetailSheet = () => {
         }
         setActiveImageIndex(0);
 
-        if (!selectedProduct?.id) return undefined;
+        const prodId = selectedProduct?.id || selectedProduct?._id;
+        if (!prodId) return undefined;
 
         // Reviews are below the fold. Starting their request after the sheet
         // settles prevents its response/render from interrupting the opening
         // transition on slower phones.
         const reviewTimer = window.setTimeout(() => {
-            fetchReviews(selectedProduct.id);
+            fetchReviews(prodId);
         }, 350);
         return () => window.clearTimeout(reviewTimer);
     }, [selectedProduct]);
@@ -213,19 +214,32 @@ const ProductDetailSheet = () => {
     const averageRating = reviewSummary.average || 0;
     const ratingCounts = reviewSummary.breakdown || { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
 
+    const selectedProductId = selectedProduct?.id || selectedProduct?._id;
     const variantKey = String(selectedVariant?.sku || selectedVariant?.name || "").trim();
-    const cartItem = selectedProduct
+    const cartItem = selectedProductId
         ? cart.find(
             (item) =>
                 `${item.id || item._id}::${String(item.variantSku || "").trim()}` ===
-                `${selectedProduct.id}::${variantKey || ""}`,
+                `${selectedProductId}::${variantKey || ""}`,
         )
         : null;
     const quantity = cartItem ? cartItem.quantity : 0;
-    const isWishlisted = selectedProduct ? isInWishlist(selectedProduct.id) : false;
+    const isWishlisted = selectedProductId ? isInWishlist(selectedProductId) : false;
 
-    const isOutOfStock = selectedProduct ? (selectedProduct.isOutOfStock || selectedProduct.stock === 0 || (selectedVariant && selectedVariant.stock === 0)) : false;
+    const isOutOfStock = selectedProduct
+        ? Boolean(selectedProduct.isOutOfStock) ||
+          (selectedVariant && selectedVariant.stock !== undefined
+              ? Number(selectedVariant.stock) <= 0
+              : Number(selectedProduct.stock || 0) <= 0)
+        : false;
     const availableStock = selectedVariant && selectedVariant.stock !== undefined ? selectedVariant.stock : (selectedProduct ? selectedProduct.stock : 0);
+
+    const activeVariantPrice = selectedVariant
+        ? Number(selectedVariant.salePrice || selectedVariant.price || selectedProduct?.price || 0)
+        : Number(selectedProduct?.price || 0);
+    const activeVariantOriginalPrice = selectedVariant
+        ? Number(selectedVariant.price || selectedProduct?.originalPrice || 0)
+        : Number(selectedProduct?.originalPrice || 0);
 
     useEffect(() => {
         if (isOpen) {
@@ -278,6 +292,17 @@ const ProductDetailSheet = () => {
         addToCart({
             ...selectedProduct,
             variantSku: String(selectedVariant?.sku || selectedVariant?.name || "").trim(),
+            variantName: String(selectedVariant?.name || "").trim(),
+            ...(selectedVariant
+                ? {
+                      price: selectedVariant.price,
+                      salePrice: selectedVariant.salePrice,
+                      stock:
+                          selectedVariant.stock !== undefined
+                              ? selectedVariant.stock
+                              : selectedProduct.stock,
+                  }
+                : {}),
         });
         showToast(`${selectedProduct.name} added to cart`, 'success');
         closeProduct();
@@ -288,14 +313,14 @@ const ProductDetailSheet = () => {
             showToast(`Only ${availableStock} units available`, 'error');
             return;
         }
-        updateQuantity(selectedProduct.id, 1, String(selectedVariant?.sku || selectedVariant?.name || "").trim());
+        updateQuantity(selectedProductId, 1, String(selectedVariant?.sku || selectedVariant?.name || "").trim());
     };
 
     const handleDecrement = () => {
         if (quantity === 1) {
-            removeFromCart(selectedProduct.id, String(selectedVariant?.sku || selectedVariant?.name || "").trim());
+            removeFromCart(selectedProductId, String(selectedVariant?.sku || selectedVariant?.name || "").trim());
         } else {
-            updateQuantity(selectedProduct.id, -1, String(selectedVariant?.sku || selectedVariant?.name || "").trim());
+            updateQuantity(selectedProductId, -1, String(selectedVariant?.sku || selectedVariant?.name || "").trim());
         }
     };
 
@@ -540,15 +565,15 @@ const ProductDetailSheet = () => {
                                             <div className="flex flex-col gap-1">
                                                 <div className="flex items-baseline gap-2">
                                                     <span className="text-[28px] lg:text-[32px] font-[800] text-primary tracking-tight leading-none">
-                                                        ₹{selectedProduct.price}
+                                                        ₹{activeVariantPrice}
                                                     </span>
-                                                    {selectedProduct.originalPrice > selectedProduct.price && (
-                                                        <span className="text-[14px] text-gray-400 line-through font-[600]">₹{selectedProduct.originalPrice}</span>
+                                                    {activeVariantOriginalPrice > activeVariantPrice && (
+                                                        <span className="text-[14px] text-gray-400 line-through font-[600]">₹{activeVariantOriginalPrice}</span>
                                                     )}
                                                 </div>
-                                                {selectedProduct.originalPrice > selectedProduct.price && (
+                                                {activeVariantOriginalPrice > activeVariantPrice && (
                                                     <span className="inline-flex w-fit items-center text-[10px] font-[800] text-red-600 bg-red-50 border border-red-100 px-2 py-0.5 rounded-md uppercase tracking-wide">
-                                                        {Math.round(((selectedProduct.originalPrice - selectedProduct.price) / selectedProduct.originalPrice) * 100)}% off
+                                                        {Math.round(((activeVariantOriginalPrice - activeVariantPrice) / activeVariantOriginalPrice) * 100)}% off
                                                     </span>
                                                 )}
                                             </div>
@@ -595,7 +620,11 @@ const ProductDetailSheet = () => {
                                         >
                                             <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] mb-2.5">Select Variant</h4>
                                             <div className="flex gap-3 flex-wrap">
-                                                {selectedProduct.variants.map((v, idx) => (
+                                                {selectedProduct.variants.map((v, idx) => {
+                                                    const isSelected =
+                                                        String(selectedVariant?.sku || selectedVariant?.name || "").trim() ===
+                                                        String(v.sku || v.name || "").trim();
+                                                    return (
                                                     <motion.button
                                                         key={idx}
                                                         whileHover={{ scale: 1.03 }}
@@ -603,14 +632,15 @@ const ProductDetailSheet = () => {
                                                         onClick={() => setSelectedVariant(v)}
                                                         className={cn(
                                                             'px-4 py-2 font-[600] rounded-lg text-[13px] transition-all border-2',
-                                                            selectedVariant?.sku === v.sku
+                                                            isSelected
                                                                 ? 'bg-brand-50 border-primary text-primary shadow-md shadow-brand-100/50'
                                                                 : 'bg-white border-gray-200 text-gray-600 hover:border-gray-300 hover:shadow-sm'
                                                         )}
                                                     >
                                                         {v.name}
                                                     </motion.button>
-                                                ))}
+                                                    );
+                                                })}
                                             </div>
                                         </motion.div>
                                     )}
@@ -893,24 +923,29 @@ const ProductDetailSheet = () => {
                                     <div className="mt-4 mb-2">
                                         <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">Select Variant</h4>
                                         <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
-                                            {selectedProduct.variants.map((v, idx) => (
+                                            {selectedProduct.variants.map((v, idx) => {
+                                                const isSelected =
+                                                    String(selectedVariant?.sku || selectedVariant?.name || "").trim() ===
+                                                    String(v.sku || v.name || "").trim();
+                                                return (
                                                 <motion.button
                                                     key={idx}
                                                     whileTap={{ scale: 0.95 }}
                                                     onClick={() => setSelectedVariant(v)}
                                                     className={cn(
                                                         "flex-shrink-0 px-5 py-2.5 font-bold rounded-xl text-sm transition-all relative border-2",
-                                                        selectedVariant?.sku === v.sku
+                                                        isSelected
                                                             ? "bg-[#ecfeff] border-primary text-primary shadow-sm shadow-brand-100"
                                                             : "bg-slate-50 border-slate-100 text-slate-500"
                                                     )}
                                                 >
                                                     {v.name}
-                                                    {selectedVariant?.sku === v.sku && (
+                                                    {isSelected && (
                                                         <div className="absolute top-0 right-0 w-3 h-3 bg-primary rounded-bl-lg" />
                                                     )}
                                                 </motion.button>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
                                     </div>
                                 )}
