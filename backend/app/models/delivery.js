@@ -81,6 +81,11 @@ const deliverySchema = new mongoose.Schema(
             trim: true,
         },
 
+        /** Short-lived lock held while this rider accepts an order (riderCapacityService). */
+        acceptLockUntil: {
+            type: Date,
+            default: null,
+        },
         currentArea: {
             type: String,
             trim: true,

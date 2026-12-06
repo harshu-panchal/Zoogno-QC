@@ -40,6 +40,12 @@ import { previewDeliverySurgesForOrder } from "../domains/deliverySurge/delivery
 import { NOTIFICATION_EVENTS } from "../modules/notifications/notification.constants.js";
 import { issueInvoiceForOrder } from "./gst/invoiceService.js";
 import { INVOICE_ISSUE_TRIGGER } from "../constants/finance.js";
+import {
+  assertRiderHasCapacity,
+  getRiderCapacity,
+  withRiderAcceptLock,
+} from "./riderCapacityService.js";
+import { clearOpenOffersForRider } from "./orderSocketEmitter.js";
 
 const DELIVERY_RADIUS_MULTIPLIER = () =>
   parseFloat(process.env.DELIVERY_RADIUS_MULTIPLIER || "1.5");
@@ -667,28 +673,14 @@ export async function deliveryAcceptAtomic(deliveryId, orderId, idempotencyKey) 
     }
   }
 
-  const setting = await Setting.findOne().select("maxActiveOrdersPerDeliveryBoy").lean();
-  const maxAllowed = setting?.maxActiveOrdersPerDeliveryBoy || 3;
-
-  const activeCount = await Order.countDocuments({
-    deliveryBoy: deliveryOid,
-    workflowStatus: {
-      $in: [
-        WORKFLOW_STATUS.DELIVERY_ASSIGNED,
-        WORKFLOW_STATUS.PICKUP_READY,
-        WORKFLOW_STATUS.OUT_FOR_DELIVERY,
-        WORKFLOW_STATUS.CUSTOMER_UNREACHABLE,
-      ],
-    },
-    workflowVersion: { $gte: 2 },
+  // Capacity check and assignment happen under one lock, so parallel accepts cannot overshoot.
+  return withRiderAcceptLock(deliveryOid, async () => {
+    await assertRiderHasCapacity(deliveryOid);
+    return assignOrderToRider(deliveryOid, orderId, idempotencyKey);
   });
+}
 
-  if (activeCount >= maxAllowed) {
-    const err = new Error(`You have reached the maximum active orders limit of ${maxAllowed}. Please complete an order first.`);
-    err.statusCode = 403;
-    throw err;
-  }
-
+async function assignOrderToRider(deliveryOid, orderId, idempotencyKey) {
   const now = new Date();
   const updated = await Order.findOneAndUpdate(
     {
@@ -763,6 +755,11 @@ export async function deliveryAcceptAtomic(deliveryId, orderId, idempotencyKey) 
   });
 
   await retractDeliveryBroadcastForOrder(updated.orderId, deliveryOid);
+
+  // That was the rider's last free slot: drop the other offers still sitting in their list.
+  if ((await getRiderCapacity(deliveryOid)).atCapacity) {
+    await clearOpenOffersForRider(deliveryOid);
+  }
 
   emitOrderStatusUpdate(
     updated.orderId,

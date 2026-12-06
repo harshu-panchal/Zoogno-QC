@@ -9,6 +9,7 @@ import Basket from "../models/basket.js";
 import OrderOtp from "../models/orderOtp.js";
 import { WORKFLOW_STATUS } from "../constants/orderWorkflow.js";
 import { distanceMeters } from "../utils/geoUtils.js";
+import { redactRiderPrivateFields } from "../utils/riderPrivacy.js";
 import {
   orderMatchQueryFlexible,
 } from "../utils/orderLookup.js";
@@ -17,6 +18,7 @@ import { resolveWorkflowStatus } from "./orderWorkflowService.js";
 import { getDeliveryPartnerIdsWithinSellerRadius } from "./deliveryNearbyService.js";
 import logger from "./logger.js";
 import mongoose from "mongoose";
+import { getRiderCapacity } from "./riderCapacityService.js";
 
 function svcErr(message, statusCode) {
   const error = new Error(message);
@@ -227,6 +229,8 @@ export async function fetchSellerOrdersPage({
     ]),
   ]);
 
+  orders.forEach((o) => redactRiderPrivateFields(o, { role, userId }));
+
   // Orders still looking for a rider show "N riders nearby" - count the riders a broadcast
   // reaches right now, once per seller (a seller's page is one seller; admin may have several).
   try {
@@ -388,10 +392,15 @@ export async function fetchAvailableOrdersForDelivery({
     };
   }
 
-  const { sellerIds } = await resolveNearbySellerIds(deliveryPartner, userId);
+  // A rider at the admin's active-order limit is offered nothing new; work already theirs stays.
+  const [{ sellerIds }, { atCapacity }] = await Promise.all([
+    resolveNearbySellerIds(deliveryPartner, userId),
+    getRiderCapacity(userId),
+  ]);
+  const offerNewDeliveries = showDeliveries && !atCapacity;
 
   const [v2OrdersRaw, legacyOrders, returnPickupsRaw] = await Promise.all([
-    showDeliveries
+    offerNewDeliveries
       ? Order.find({
           workflowVersion: { $gte: 2 },
           workflowStatus: WORKFLOW_STATUS.DELIVERY_SEARCH,
@@ -405,7 +414,7 @@ export async function fetchAvailableOrdersForDelivery({
           .populate("seller", "shopName shopImage address name location serviceRadius")
           .lean()
       : Promise.resolve([]),
-    showDeliveries
+    offerNewDeliveries
       ? Order.find({
           $or: [
             { workflowVersion: { $exists: false } },
@@ -427,10 +436,7 @@ export async function fetchAvailableOrdersForDelivery({
           returnStatus: { $in: ["return_approved", "return_pickup_assigned"] },
           skippedBy: { $nin: [userId] },
           $or: [
-            {
-              returnDeliveryBoy: null,
-              seller: { $in: sellerIds },
-            },
+            ...(atCapacity ? [] : [{ returnDeliveryBoy: null, seller: { $in: sellerIds } }]),
             {
               returnDeliveryBoy: userId,
             },
@@ -712,6 +718,8 @@ export async function getOrderWithAccess(orderId, userId, role) {
       };
     }
   }
+
+  redactRiderPrivateFields(order, { role: roleNorm, userId: uid });
 
   return {
     isGroupSummary: false,

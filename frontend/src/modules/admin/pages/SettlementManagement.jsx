@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import PenaltyBeneficiariesSection from '../components/penalty/PenaltyBeneficiariesSection';
 import PenaltyHistoryTable from '../components/penalty/PenaltyHistoryTable';
+import RiderEarningHistory from '@shared/components/RiderEarningHistory';
 import { cn } from '@/lib/utils';
 import { adminApi } from "../services/adminApi";
 import { toast } from "sonner";
@@ -718,6 +719,10 @@ const BeneficiaryDetailModal = ({ row, beneficiaryType, onClose, onCreatePayout,
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
     const [cancellingId, setCancellingId] = useState(null);
+    const fetchEarnings = useCallback(
+        (params) => adminApi.getRiderEarningHistory(beneficiaryId, params),
+        [beneficiaryId],
+    );
 
     const fetchSummary = useCallback(async () => {
         try {
@@ -834,6 +839,8 @@ const BeneficiaryDetailModal = ({ row, beneficiaryType, onClose, onCreatePayout,
                         );
                     })}
                 </div>
+
+                {beneficiaryType !== 'SELLER' && <RiderEarningHistory fetchHistory={fetchEarnings} />}
 
                 <div>
                     <p className="ds-label mb-3 flex items-center gap-2"><History className="h-3.5 w-3.5 text-brand-500" /> Payout History</p>
