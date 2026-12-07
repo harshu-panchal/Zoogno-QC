@@ -151,6 +151,8 @@ function bucket(earned, paid, penalty = 0) {
     netEarnings: roundCurrency(earnedR - penaltyR),
     paid: paidR,
     remaining: roundCurrency(Math.max(0, earnedR - penaltyR - paidR)),
+    // Paid beyond what was earned: new earnings go against this first, so "remaining" stays 0.
+    overpaid: roundCurrency(Math.max(0, paidR - (earnedR - penaltyR))),
   };
 }
 
@@ -169,6 +171,7 @@ export async function getBeneficiarySummary(beneficiaryType, beneficiaryId) {
     weekEarned, weekPaid, weekPenalty,
     monthEarned, monthPaid, monthPenalty,
     overallEarned, overallPaid, overallPenalty,
+    oldWithdrawals,
   ] = await Promise.all([
     getEligibleEarnings(beneficiaryType, beneficiaryId, periods.today),
     getTotalPaid(beneficiaryType, beneficiaryId, periods.today),
@@ -182,13 +185,19 @@ export async function getBeneficiarySummary(beneficiaryType, beneficiaryId) {
     getEligibleEarnings(beneficiaryType, beneficiaryId, null),
     getTotalPaid(beneficiaryType, beneficiaryId, null),
     getTotalPenalties(beneficiaryType, beneficiaryId, null),
+    beneficiaryType === BENEFICIARY_TYPE.DELIVERY_PARTNER ? getRiderSettledWithdrawals(beneficiaryId) : 0,
   ]);
 
   return {
     today: bucket(todayEarned, todayPaid, todayPenalty.total),
     thisWeek: bucket(weekEarned, weekPaid, weekPenalty.total),
     thisMonth: bucket(monthEarned, monthPaid, monthPenalty.total),
-    overall: { ...bucket(overallEarned, overallPaid, overallPenalty.total), penaltyCount: overallPenalty.count },
+    overall: {
+      ...bucket(overallEarned, overallPaid, overallPenalty.total),
+      penaltyCount: overallPenalty.count,
+      // Part of "paid": withdrawals settled through the rider app's older withdrawal flow.
+      oldWithdrawals: roundCurrency(oldWithdrawals),
+    },
   };
 }
 
@@ -483,7 +492,8 @@ export async function listBeneficiaries(beneficiaryType, {
   const rows = await Promise.all(
     candidates.map(async (beneficiary) => {
       const userModel = beneficiaryType === BENEFICIARY_TYPE.SELLER ? "Seller" : "Delivery";
-      const [earned, paid, lastPayout, penalties, wallet] = await Promise.all([
+      const isRider = beneficiaryType === BENEFICIARY_TYPE.DELIVERY_PARTNER;
+      const [earned, paid, lastPayout, penalties, wallet, oldWithdrawals] = await Promise.all([
         getEligibleEarnings(beneficiaryType, beneficiary._id, dateRange),
         getTotalPaid(beneficiaryType, beneficiary._id, dateRange),
         SettlementPayout.findOne({
@@ -495,6 +505,7 @@ export async function listBeneficiaries(beneficiaryType, {
           .lean(),
         getTotalPenalties(beneficiaryType, beneficiary._id, dateRange),
         computeWithdrawableBalance(beneficiary._id, userModel),
+        isRider ? getRiderSettledWithdrawals(beneficiary._id, dateRange) : 0,
       ]);
 
       return {
@@ -505,6 +516,8 @@ export async function listBeneficiaries(beneficiaryType, {
         netEarnings: roundCurrency(earned - penalties.total),
         totalPaid: paid,
         remaining: roundCurrency(Math.max(0, earned - penalties.total - paid)),
+        overpaid: roundCurrency(Math.max(0, paid - (earned - penalties.total))),
+        oldWithdrawals: roundCurrency(oldWithdrawals),
         walletBalance: wallet.availableBalance,
         lastPayout: lastPayout || null,
         status: deriveStatus(earned - penalties.total, paid),

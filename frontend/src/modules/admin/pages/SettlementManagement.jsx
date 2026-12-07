@@ -355,9 +355,15 @@ const SettlementManagement = () => {
                                         </td>
                                         <td className="px-6 py-5 text-right">
                                             <p className="text-sm font-black text-emerald-600">₹{Number(row.totalPaid || 0).toLocaleString()}</p>
+                                            {row.oldWithdrawals > 0 && (
+                                                <p className="text-[10px] font-bold text-slate-400 mt-0.5">incl. ₹{Number(row.oldWithdrawals).toLocaleString()} old app withdrawals</p>
+                                            )}
                                         </td>
                                         <td className="px-6 py-5 text-right">
                                             <p className="text-sm font-black text-amber-600">₹{Number(row.remaining || 0).toLocaleString()}</p>
+                                            {filterPeriod === 'all' && row.overpaid > 0 && (
+                                                <p className="text-[10px] font-bold text-rose-500 mt-0.5">Paid ₹{Number(row.overpaid).toLocaleString()} more than earned</p>
+                                            )}
                                         </td>
                                         <td className="px-6 py-5">
                                             <p className="text-xs font-bold text-slate-600">{formatDate(row.lastPayout?.paymentDate)}</p>
@@ -600,12 +606,20 @@ const CreatePayoutModal = ({ row, beneficiaryType, onClose, onSuccess }) => {
                     <div className="bg-emerald-50 rounded-xl p-3 text-center">
                         <p className="text-[9px] font-black text-emerald-600 uppercase tracking-widest mb-1">Already Settled</p>
                         <p className="text-sm font-black text-emerald-700">{loadingFresh ? '…' : `₹${Number(fresh.paid).toLocaleString()}`}</p>
+                        {!loadingFresh && fresh.oldWithdrawals > 0 && (
+                            <p className="text-[9px] font-bold text-emerald-600 mt-0.5">incl. ₹{Number(fresh.oldWithdrawals).toLocaleString()} old app withdrawals</p>
+                        )}
                     </div>
                     <div className="bg-amber-50 rounded-xl p-3 text-center">
                         <p className="text-[9px] font-black text-amber-600 uppercase tracking-widest mb-1">Remaining</p>
                         <p className="text-sm font-black text-amber-700">{loadingFresh ? '…' : `₹${Number(fresh.remaining).toLocaleString()}`}</p>
                     </div>
                 </div>
+                {!loadingFresh && fresh.overpaid > 0 && (
+                    <p className="text-[11px] font-bold text-rose-600 bg-rose-50 rounded-xl px-3 py-2">
+                        Already paid ₹{Number(fresh.overpaid).toLocaleString()} more than earned, so new earnings are set against that first.
+                    </p>
+                )}
 
                 <div>
                     <label className="text-xs font-black text-slate-600 uppercase tracking-widest mb-2 block">Settlement Amount</label>
@@ -835,6 +849,12 @@ const BeneficiaryDetailModal = ({ row, beneficiaryType, onClose, onCreatePayout,
                                 <p className="text-xs font-bold text-slate-500">Penalty: <span className="text-rose-600 font-black">{loading ? '…' : `-₹${Number(data.penalty || 0).toLocaleString()}`}</span></p>
                                 <p className="text-xs font-bold text-slate-500">Paid: <span className="text-emerald-600 font-black">₹{loading ? '…' : Number(data.paid).toLocaleString()}</span></p>
                                 <p className="text-xs font-bold text-slate-500">Left: <span className="text-amber-600 font-black">₹{loading ? '…' : Number(data.remaining).toLocaleString()}</span></p>
+                                {!loading && card.key === 'overall' && data.oldWithdrawals > 0 && (
+                                    <p className="text-[10px] font-bold text-slate-400 mt-1">Paid includes ₹{Number(data.oldWithdrawals).toLocaleString()} old app withdrawals</p>
+                                )}
+                                {!loading && card.key === 'overall' && data.overpaid > 0 && (
+                                    <p className="text-[10px] font-bold text-rose-500 mt-1">Paid ₹{Number(data.overpaid).toLocaleString()} more than earned</p>
+                                )}
                             </div>
                         );
                     })}
