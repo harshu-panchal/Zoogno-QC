@@ -138,3 +138,40 @@ describe("SAC summary (Table 12)", () => {
     expect(register.rows.at(-1)[col(register, "Taxable_Value")]).toBe("370.00");
   });
 });
+
+describe("service-fee and commission reports, each on its own", () => {
+  it("customer service fees SAC summary keeps only fee lines on ZF and ZS", async () => {
+    const { ZOOGNO_REPORTS, SERVICE_FEE_LINE_KINDS } = await import("../app/services/gst/zoognoReportService.js");
+    const report = ZOOGNO_REPORTS.service_fees_hsn_summary;
+    expect(report.series).toEqual(["ZF", "ZS"]);
+    expect(SERVICE_FEE_LINE_KINDS).not.toContain("FOOD");
+    const { register } = report.build([zf1, zf2, zfCancelled, zfCredit, zs]);
+    const sacs = register.rows.filter((r) => r[0] !== "TOTAL").map((r) => r[col(register, "SAC")]);
+    expect(sacs.sort()).toEqual(["996813", "998599"]); // delivery (ZF) + platform (ZS); no food or packaging
+    const total = register.rows.find((r) => r[0] === "TOTAL");
+    expect(total[col(register, "Taxable_Value")]).toBe("40.00");
+    expect(total[col(register, "Total_Tax")]).toBe("7.20");
+  });
+
+  it("service fees documents issued covers ZF and ZS numbers only", async () => {
+    const { ZOOGNO_REPORTS } = await import("../app/services/gst/zoognoReportService.js");
+    const { summary } = ZOOGNO_REPORTS.service_fees_documents_issued.build([zf1, zf2, zfCancelled, zfCredit, zs]);
+    expect(new Set(summary.rows.map((r) => r[1]))).toEqual(new Set(["ZF", "ZS"]));
+  });
+
+  it("commission reports split registered (CR) and unregistered (CU) sellers", async () => {
+    const { ZOOGNO_REPORTS } = await import("../app/services/gst/zoognoReportService.js");
+    expect(ZOOGNO_REPORTS.commission_registered.series).toEqual(["CR"]);
+    expect(ZOOGNO_REPORTS.commission_unregistered.series).toEqual(["CU"]);
+    const reg = ZOOGNO_REPORTS.commission_registered.build([cr]);
+    expect(reg.register.rows).toHaveLength(1);
+    expect(reg.register.rows[0][col(reg.register, "Seller_GSTIN")]).toBe("21ABCDE1234F1ZC");
+
+    const sac = ZOOGNO_REPORTS.commission_hsn_summary.build([cr, cu]).register;
+    const byType = Object.fromEntries(sac.rows.filter((r) => r[0] !== "TOTAL").map((r) => [r[0], r[col(sac, "Taxable_Value")]]));
+    expect(byType).toEqual({ B2B: "40.00", B2C: "20.00" });
+
+    const docs = ZOOGNO_REPORTS.commission_documents_issued.build([cr, cu]).summary;
+    expect(docs.rows.map((r) => r[1]).sort()).toEqual(["CR", "CU"]);
+  });
+});

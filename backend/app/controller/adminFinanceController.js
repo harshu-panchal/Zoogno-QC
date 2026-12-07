@@ -509,6 +509,8 @@ export const getAdminInvoiceController = async (req, res) => {
  * Supported reportType values:
  *   seller_sales | documents_issued | service_invoice | commission | settlement | reconciliation | ca_package
  *   and, for Zoogno's own GSTIN: zoogno_documents_issued | section_9_5 | zoogno_commission | zoogno_hsn_summary
+ *   | service_fees_hsn_summary | service_fees_documents_issued | commission_registered
+ *   | commission_unregistered | commission_hsn_summary | commission_documents_issued
  */
 export const downloadGstReportController = async (req, res) => {
   try {

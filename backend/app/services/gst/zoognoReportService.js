@@ -13,6 +13,15 @@
  *                            (unregistered, B2C), with a monthly summary
  *   zoogno_hsn_summary       taxable value and tax by SAC and rate, B2B and B2C (GSTR-1 Table 12)
  *
+ * The same four views, narrowed to one area so each can be filed and reconciled on its own:
+ *   service_fees_hsn_summary / service_fees_documents_issued
+ *                            customer service fees (platform, delivery, surge, handling) on ZF and
+ *                            ZS invoices; the SAC summary leaves out the food and packaging lines
+ *   commission_registered / commission_unregistered
+ *                            commission invoices, CR (B2B) and CU (B2C) each on its own
+ *   commission_hsn_summary / commission_documents_issued
+ *                            the SAC summary and documents issued for CR and CU, shown separately
+ *
  * Rules shared by all of them: a credit note counts negative; a cancelled document stays in the
  * register (its number was used) but carries no value or tax. The table mapping is for the CA to
  * confirm before filing.
@@ -272,7 +281,8 @@ export function buildCommissionReport(docs = []) {
 
 // ── 4. SAC summary (GSTR-1 Table 12) ─────────────────────────────────────────
 
-export function buildHsnSummary(docs = []) {
+/** `lineKinds` (optional): only these line kinds, e.g. the customer service fees. */
+export function buildHsnSummary(docs = [], { lineKinds = null } = {}) {
   const groups = new Map();
   const total = {};
   for (const d of docs) {
@@ -280,6 +290,7 @@ export function buildHsnSummary(docs = []) {
     if (sign === 0) continue;
     const supplyType = d.supplyType === "B2B" ? "B2B" : "B2C";
     for (const l of d.lines || []) {
+      if (lineKinds && !lineKinds.includes(l.kind)) continue;
       const s95 = d.series === ZOOGNO_SERIES.RESTAURANT_ORDER && S95_KINDS.has(l.kind);
       const key = [supplyType, l.hsnSac || "", num(l.gstRate), s95 ? "9(5)" : "OWN"].join("|");
       const g = groups.get(key) || {
@@ -316,6 +327,14 @@ export function buildHsnSummary(docs = []) {
 
 // ── loading, CSV and JSON ────────────────────────────────────────────────────
 
+const CUSTOMER_SERIES = [ZOOGNO_SERIES.RESTAURANT_ORDER, ZOOGNO_SERIES.ORDER_FEES];
+export const SERVICE_FEE_LINE_KINDS = [
+  ZOOGNO_LINE_KIND.DELIVERY_FEE,
+  ZOOGNO_LINE_KIND.SURGE_CHARGE,
+  ZOOGNO_LINE_KIND.HANDLING_FEE,
+  ZOOGNO_LINE_KIND.PLATFORM_FEE,
+];
+
 export const ZOOGNO_REPORTS = {
   zoogno_documents_issued: {
     name: "Zoogno_Documents_Issued",
@@ -336,7 +355,46 @@ export const ZOOGNO_REPORTS = {
   },
   zoogno_hsn_summary: {
     name: "Zoogno_SAC_Summary",
-    build: buildHsnSummary,
+    build: (docs) => buildHsnSummary(docs),
+  },
+
+  // Customer service fees (platform, delivery, surge, handling) on ZF and ZS invoices.
+  service_fees_hsn_summary: {
+    name: "Customer_Service_Fees_SAC_Summary",
+    series: CUSTOMER_SERIES,
+    build: (docs) => buildHsnSummary(docs, { lineKinds: SERVICE_FEE_LINE_KINDS }),
+  },
+  service_fees_documents_issued: {
+    name: "Customer_Service_Fees_Documents_Issued",
+    series: CUSTOMER_SERIES,
+    build: buildDocumentsIssued,
+    summaryTitle: "DOCUMENT SERIES SUMMARY - ZF AND ZS (GSTR-1 Table 13)",
+  },
+
+  // Commission to sellers, registered (CR) and unregistered (CU) kept apart.
+  commission_registered: {
+    name: "Commission_Registered_Sellers_CR",
+    series: [ZOOGNO_SERIES.COMMISSION_REGISTERED],
+    build: buildCommissionReport,
+    summaryTitle: "MONTHLY SUMMARY - REGISTERED SELLERS (B2B)",
+  },
+  commission_unregistered: {
+    name: "Commission_Unregistered_Sellers_CU",
+    series: [ZOOGNO_SERIES.COMMISSION_UNREGISTERED],
+    build: buildCommissionReport,
+    summaryTitle: "MONTHLY SUMMARY - UNREGISTERED SELLERS (B2C)",
+  },
+  commission_hsn_summary: {
+    name: "Commission_SAC_Summary_CR_CU",
+    series: COMMISSION_SERIES,
+    // B2B rows are the CR invoices, B2C rows the CU invoices.
+    build: (docs) => buildHsnSummary(docs),
+  },
+  commission_documents_issued: {
+    name: "Commission_Documents_Issued_CR_CU",
+    series: COMMISSION_SERIES,
+    build: buildDocumentsIssued,
+    summaryTitle: "DOCUMENT SERIES SUMMARY - CR AND CU (GSTR-1 Table 13)",
   },
 };
 

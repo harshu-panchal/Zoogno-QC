@@ -137,6 +137,56 @@ const REPORT_TYPES = [
     icon: "🔢",
     noTemplate: true,
   },
+  // Customer service fees (platform, delivery, surge, handling) on their own.
+  {
+    id: "service_fees_hsn_summary",
+    label: "Service Fees SAC Summary",
+    desc: "Customer service fees only (platform, delivery, surge, handling) on ZF and ZS invoices: taxable value and GST by SAC and rate, B2B and B2C (GSTR-1 Table 12)",
+    color: "#0284c7",
+    icon: "🔢",
+    noTemplate: true,
+  },
+  {
+    id: "service_fees_documents_issued",
+    label: "Service Fees Documents Issued",
+    desc: "ZF and ZS invoice numbers and credit notes, cancelled ones included, with series-wise counts (GSTR-1 Table 13)",
+    color: "#0369a1",
+    icon: "🗂️",
+    noTemplate: true,
+  },
+  // Commission to sellers, registered (CR) and unregistered (CU) kept apart.
+  {
+    id: "commission_registered",
+    label: "Commission – Registered Sellers (CR)",
+    desc: "Commission invoices to GST-registered sellers (B2B), with seller GSTIN and a monthly summary",
+    color: "#b45309",
+    icon: "🏢",
+    noTemplate: true,
+  },
+  {
+    id: "commission_unregistered",
+    label: "Commission – Unregistered Sellers (CU)",
+    desc: "Commission invoices to unregistered sellers (B2C), with a monthly summary",
+    color: "#c2410c",
+    icon: "🏪",
+    noTemplate: true,
+  },
+  {
+    id: "commission_hsn_summary",
+    label: "Commission SAC Summary (CR / CU)",
+    desc: "Commission taxable value and GST by SAC and rate, registered (B2B) and unregistered (B2C) shown separately",
+    color: "#a16207",
+    icon: "🔢",
+    noTemplate: true,
+  },
+  {
+    id: "commission_documents_issued",
+    label: "Commission Documents Issued (CR / CU)",
+    desc: "CR and CU invoice numbers and credit notes, cancelled ones included, with series-wise counts (GSTR-1 Table 13)",
+    color: "#92400e",
+    icon: "🗂️",
+    noTemplate: true,
+  },
 ];
 
 const TXN_TYPE_LABELS = {

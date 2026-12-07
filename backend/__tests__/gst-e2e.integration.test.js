@@ -433,7 +433,29 @@ run("GST end to end (real database)", () => {
     expect(pkg.files.map((f) => f.name)).toEqual(expect.arrayContaining([
       "Section_9_5_Restaurant_Supplies.csv", "Zoogno_Commission_Invoices_CR_CU.csv",
       "Zoogno_Documents_Issued.csv", "Zoogno_SAC_Summary.csv",
+      "Customer_Service_Fees_SAC_Summary.csv", "Customer_Service_Fees_Documents_Issued.csv",
+      "Commission_Registered_Sellers_CR.csv", "Commission_Unregistered_Sellers_CU.csv",
+      "Commission_SAC_Summary_CR_CU.csv", "Commission_Documents_Issued_CR_CU.csv",
     ]));
+
+    // Service-fee SAC summary = fee lines of issued ZF/ZS documents, net of credit notes.
+    const FEE_KINDS = ["DELIVERY_FEE", "SURGE_CHARGE", "HANDLING_FEE", "PLATFORM_FEE"];
+    const feeSac = await generateZoognoReportJson("service_fees_hsn_summary", { financialYear: FY });
+    const customerDocs = issued.filter((d) => d.series === "ZF" || d.series === "ZS");
+    const feeNet = r2(sum(customerDocs, (d) => (d.docType === "CREDIT_NOTE" ? -1 : 1) *
+      sum(d.lines.filter((l) => FEE_KINDS.includes(l.kind)), (l) => l.gstAmount)));
+    expect(Number(feeSac.rows.at(-1).Total_Tax)).toBe(feeNet);
+    const feeDocs = await generateZoognoReportJson("service_fees_documents_issued", { financialYear: FY });
+    expect(feeDocs.rows.length).toBe(await ZoognoDocument.countDocuments({ series: { $in: ["ZF", "ZS"] } }));
+
+    // CR + CU commission reports add up to the combined commission report.
+    const cr = await generateZoognoReportJson("commission_registered", { financialYear: FY });
+    const cu = await generateZoognoReportJson("commission_unregistered", { financialYear: FY });
+    expect(new Set(cr.rows.map((r) => r.Series))).toEqual(new Set(["CR"]));
+    expect(new Set(cu.rows.map((r) => r.Series))).toEqual(new Set(["CU"]));
+    expect(r2(Number(cr.summary.at(-1).Total_Tax) + Number(cu.summary.at(-1).Total_Tax))).toBe(Number(com.summary.at(-1).Total_Tax));
+    const comDocs = await generateZoognoReportJson("commission_documents_issued", { financialYear: FY });
+    expect(comDocs.rows.length).toBe(await ZoognoDocument.countDocuments({ series: { $in: ["CR", "CU"] } }));
 
     // A seller's commission report is confined to that seller.
     const mine = await generateZoognoReportJson("zoogno_commission", { financialYear: FY, sellerId: String(sellers.spice._id) });
