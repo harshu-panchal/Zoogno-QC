@@ -41,7 +41,24 @@ export function getLineGst(order, index) {
 }
 
 export function getServiceGstRate(order, key) {
-  return order?.paymentBreakdown?.serviceGstRates?.[key] ?? 18;
+  const rates = order?.paymentBreakdown?.serviceGstRates || {};
+  if (key === "surgeCharge") return rates.surgeCharge ?? rates.deliveryFee ?? 18;
+  return rates[key] ?? 18;
+}
+
+/** True for orders priced with GST ADDED to food (restaurants) and fees (backend utils/gstOnTop.js). */
+export function isGstOnTop(order) {
+  return order?.paymentBreakdown?.gstPricingMode === "ON_TOP";
+}
+
+/**
+ * A fee as an amount to back GST out of: the fee itself on GST-inclusive orders, the fee plus
+ * the GST frozen on the order when GST was added on top.
+ */
+export function feeWithGst(order, key, amount) {
+  const fee = money(amount);
+  if (!isGstOnTop(order)) return fee;
+  return money(fee + Number(order?.paymentBreakdown?.serviceFeeGst?.[key]?.gstAmount || 0));
 }
 
 export function getPlatformFundedDiscount(order) {

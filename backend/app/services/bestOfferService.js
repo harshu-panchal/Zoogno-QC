@@ -583,7 +583,12 @@ export function computeProportionalDiscountRefund(order, grossReturnValue) {
   const sellerShareReversed = roundCurrency(sellerFundedDiscount * returnRatio);
   const platformShareReversed = roundCurrency(platformFundedDiscount * returnRatio);
   const reversedTotal = roundCurrency(sellerShareReversed + platformShareReversed);
-  const customerRefundAmount = roundCurrency(Math.max(0, gross - reversedTotal));
+  // GST-on-top restaurant orders: the 5% added on the food is refunded with it.
+  const foodGstRefunded =
+    pb.gstPricingMode === "ON_TOP" && pb.section95?.applicable
+      ? roundCurrency(Number(pb.section95.foodGstAmount || 0) * returnRatio)
+      : 0;
+  const customerRefundAmount = roundCurrency(Math.max(0, gross - reversedTotal) + foodGstRefunded);
 
   return {
     returnRatio: Number(returnRatio.toFixed(6)),
@@ -591,6 +596,7 @@ export function computeProportionalDiscountRefund(order, grossReturnValue) {
     sellerShareReversed,
     platformShareReversed,
     reversedTotal,
+    foodGstRefunded,
     customerRefundAmount,
   };
 }

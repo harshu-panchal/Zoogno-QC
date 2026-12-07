@@ -33,7 +33,12 @@ const CheckoutPricingBreakdown = React.memo(function CheckoutPricingBreakdown({
   const handlingFee = pricingPreview?.handlingFeeCharged || 0;
   const platformFee = pricingPreview?.platformFeeCharged || 0;
   const tipAmount = pricingPreview?.tipTotal || selectedTip || 0;
-  const taxAmount = pricingPreview?.taxTotal || 0;
+  const packagingCharge = pricingPreview?.packagingCharge || 0;
+  // GST added on top (only on orders priced after the switch; older pricing is GST-inclusive).
+  const foodGst = pricingPreview?.foodGstTotal || 0;
+  const foodGstRate = pricingPreview?.foodGstRate ?? 5;
+  const feeGst = pricingPreview?.serviceFeeGstTotal || 0;
+  const money = (v) => Number(v || 0).toFixed(2);
 
   return (
     <>
@@ -129,6 +134,15 @@ const CheckoutPricingBreakdown = React.memo(function CheckoutPricingBreakdown({
             </div>
           )}
 
+          {packagingCharge > 0 && (
+            <div className="flex justify-between items-center px-2">
+              <span className="text-slate-500 font-bold text-[13px] uppercase tracking-wider">
+                Restaurant Packaging
+              </span>
+              <span className="font-black text-slate-800">₹{money(packagingCharge)}</span>
+            </div>
+          )}
+
           {(pricingPreview?.surgeChargeCharged > 0) && (
             <div className="flex justify-between items-center px-2">
               <span className="text-rose-500 font-bold text-[13px] uppercase tracking-wider flex items-center gap-1">
@@ -183,6 +197,24 @@ const CheckoutPricingBreakdown = React.memo(function CheckoutPricingBreakdown({
                 -₹{pricingPreview?.couponDiscount ?? discountAmount}
               </span>
             </motion.div>
+          )}
+
+          {foodGst > 0 && (
+            <div className="flex justify-between items-center px-2">
+              <span className="text-slate-500 font-bold text-[13px] uppercase tracking-wider">
+                GST on Food ({foodGstRate}%)
+              </span>
+              <span className="font-black text-slate-800">₹{money(foodGst)}</span>
+            </div>
+          )}
+
+          {feeGst > 0 && (
+            <div className="flex justify-between items-center px-2">
+              <span className="text-slate-500 font-bold text-[13px] uppercase tracking-wider">
+                GST on Fees
+              </span>
+              <span className="font-black text-slate-800">₹{money(feeGst)}</span>
+            </div>
           )}
 
           {tipAmount > 0 && (

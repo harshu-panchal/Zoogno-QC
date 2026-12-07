@@ -21,7 +21,7 @@ import {
 
 const GST_FIELDS =
   "sellerId name shopName email phone category foodType gstStatus gstin stateCode state ecoTaxMechanism " +
-  "businessType fssaiNumber gstVerification documents.gstCertificate documents.fssaiLicense " +
+  "businessType fssaiNumber packagingCharge gstVerification documents.gstCertificate documents.fssaiLicense " +
   "applicationStatus isVerified isActive createdAt";
 
 function notFound() {
@@ -54,6 +54,7 @@ export function formatSellerGst(seller) {
     businessType: profile.businessType,
     ecoTaxMechanism: seller.ecoTaxMechanism || "",
     fssaiNumber: seller.fssaiNumber || "",
+    packagingCharge: Number(seller.packagingCharge) || 0,
     verification: {
       status: verificationStatusOf(seller),
       gstin: seller.gstVerification?.gstin || "",

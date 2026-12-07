@@ -133,6 +133,16 @@ const sellerSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // Restaurants only: packaging charge per order, GST-exclusive. Part of the food supply
+    // (5% GST under Section 9(5)), paid to the restaurant, and commission applies to it.
+    // Charged only on orders priced with GST on top (utils/gstOnTop.js).
+    packagingCharge: {
+      type: Number,
+      min: 0,
+      max: 1000,
+      default: 0,
+    },
+
     // Statutory invoice series prefix (1-3 chars of A-Z0-9), assigned once on the seller's
     // first invoice and then IMMUTABLE - changing it would break the seller's series
     // continuity. Unique across sellers so a seller invoice number identifies one seller.

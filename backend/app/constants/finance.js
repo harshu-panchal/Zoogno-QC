@@ -156,6 +156,14 @@ export const SELLER_BUSINESS_TYPE = {
   GOODS: "GOODS",
 };
 
+// How an order's prices relate to GST (frozen on the order; see utils/gstOnTop.js).
+// INCLUSIVE: prices and fees contain the GST (every order placed before the switch).
+// ON_TOP:    restaurant food (9(5)) and Zoogno's fees have GST added to the bill.
+export const GST_PRICING_MODE = {
+  INCLUSIVE: "INCLUSIVE",
+  ON_TOP: "ON_TOP",
+};
+
 // Admin's check of the GST details a seller declared. Only a VERIFIED registration is used for
 // invoices and tax; an unverified one is treated as unregistered.
 export const GST_VERIFICATION_STATUS = {

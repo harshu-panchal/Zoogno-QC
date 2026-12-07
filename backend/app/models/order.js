@@ -89,6 +89,7 @@ const orderSchema = new mongoose.Schema(
       deliveryFee: Number,
       handlingFee: Number,
       platformFee: Number,
+      packagingCharge: { type: Number, default: 0 },
       gst: Number,
       tip: {
         type: Number,
@@ -308,7 +309,22 @@ const orderSchema = new mongoose.Schema(
         platformFee: { type: Number },
         deliveryFee: { type: Number },
         handlingFee: { type: Number },
+        surgeCharge: { type: Number },
       },
+      // INCLUSIVE (every order before the switch, and when it is off) or ON_TOP, where restaurant
+      // food GST and fee GST were ADDED to the bill (utils/gstOnTop.js). Readers must check it.
+      gstPricingMode: { type: String, enum: ["INCLUSIVE", "ON_TOP"], default: "INCLUSIVE" },
+      // Restaurant packaging charge (GST-exclusive), paid to the restaurant less commission.
+      packagingCharge: { type: Number, default: 0 },
+      packagingCommission: { type: Number, default: 0 },
+      packagingCommissionRate: { type: Number, default: 0 },
+      // Section 9(5) GST on restaurant food + packaging, paid by Zoogno: { applicable, sac,
+      // gstRate, foodValue, discount, foodTaxableValue, foodGstAmount, packagingValue,
+      // packagingGstAmount, taxableValue, gstAmount, cgstAmount, sgstAmount, igstAmount }.
+      section95: { type: Object, default: undefined },
+      // GST added to each fee: { deliveryFee|surgeCharge|handlingFee|platformFee:
+      // { taxableValue, gstRate, gstAmount }, total }.
+      serviceFeeGst: { type: Object, default: undefined },
       // GST TCS (s.52) withheld from sellerPayoutTotal, with the rate used.
       tcsRate: { type: Number, default: 0 },
       tcsAmount: { type: Number, default: 0 },

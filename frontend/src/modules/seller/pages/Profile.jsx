@@ -153,6 +153,7 @@ const SellerProfile = () => {
         tradeLicenseNumber: data.tradeLicenseNumber || "",
         gstin: data.gstin || "",
         fssaiNumber: data.fssaiNumber || "",
+        packagingCharge: data.packagingCharge ? String(data.packagingCharge) : "",
         documents: data.documents || {},
         bankDetails: data.bankDetails || {
           accountHolderName: "",
@@ -392,6 +393,9 @@ const SellerProfile = () => {
         tradeLicenseNumber: formData.tradeLicenseNumber,
         gstin: (formData.gstin || "").trim().toUpperCase(),
         fssaiNumber: (formData.fssaiNumber || "").trim(),
+        ...(profile?.businessType === "RESTAURANT"
+          ? { packagingCharge: Number(formData.packagingCharge || 0) }
+          : {}),
         category: formData.category,
         description: formData.description,
         locality: formData.locality,
@@ -961,6 +965,34 @@ const SellerProfile = () => {
                     />
                   </div>
                 </div>
+
+                {profile?.businessType === "RESTAURANT" && (
+                  <div className="space-y-3">
+                    <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
+                      Packaging Charge per Order (₹)
+                    </label>
+                    <div className="relative group">
+                      <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-slate-900 transition-colors">
+                        <Briefcase size={18} />
+                      </div>
+                      <input
+                        type="number"
+                        name="packagingCharge"
+                        min={0}
+                        max={1000}
+                        step="0.5"
+                        value={formData.packagingCharge || ""}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, packagingCharge: e.target.value }))}
+                        disabled={!isEditing}
+                        placeholder="0"
+                        className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:bg-white focus:border-slate-300 transition-all disabled:opacity-70"
+                      />
+                    </div>
+                    <p className="ml-1 text-[11px] font-medium text-slate-500">
+                      Added to each order without GST; 5% GST is added on top. Paid to you, less commission.
+                    </p>
+                  </div>
+                )}
 
                 <div className="space-y-3">
                   <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">

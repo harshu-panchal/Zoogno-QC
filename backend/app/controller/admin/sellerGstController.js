@@ -40,10 +40,11 @@ export const getSellerGst = async (req, res) => {
 /* PATCH /admin/sellers/:id/gst - correct GST details and/or verify them. Applies to new orders. */
 export const updateSellerGstDetails = async (req, res) => {
   try {
-    const { gstStatus, gstin, businessType, fssaiNumber, verificationStatus, remarks } = req.body || {};
+    const { gstStatus, gstin, businessType, fssaiNumber, packagingCharge, verificationStatus, remarks } =
+      req.body || {};
     const { seller, changed } = await updateSellerGst({
       sellerId: req.params.id,
-      changes: { gstStatus, gstin, businessType, fssaiNumber, verificationStatus, remarks },
+      changes: { gstStatus, gstin, businessType, fssaiNumber, packagingCharge, verificationStatus, remarks },
       actorType: "admin",
       actorId: req.user?.id,
     });

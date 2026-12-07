@@ -21,6 +21,7 @@ import {
 const GSTIN_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const FSSAI_PATTERN = /^[0-9]{14}$/;
+const MAX_PACKAGING_CHARGE = 1000;
 
 /** Fields every caller must load for taxProfileForSeller() to be correct. */
 export const SELLER_TAX_PROFILE_FIELDS =
@@ -162,6 +163,7 @@ export function gstSnapshot(seller) {
     businessType: businessTypeOf(seller),
     ecoTaxMechanism: seller?.ecoTaxMechanism || null,
     fssaiNumber: seller?.fssaiNumber || null,
+    packagingCharge: Math.round((Number(seller?.packagingCharge) || 0) * 100) / 100,
     verificationStatus: verificationStatusOf(seller),
   };
 }
@@ -176,8 +178,10 @@ const ADMIN_VERIFICATION_CHOICES = [
  * Work out the stored fields for a requested GST change.
  *
  * @param current  the seller as stored (lean object or document)
- * @param changes  admin: { gstStatus, gstin, businessType, fssaiNumber, verificationStatus, remarks }
- *                 seller/signup: { gstStatus?, gstin, businessType?, fssaiNumber } (no verification)
+ * @param changes  admin: { gstStatus, gstin, businessType, fssaiNumber, packagingCharge,
+ *                         verificationStatus, remarks }
+ *                 seller/signup: { gstStatus?, gstin, businessType?, fssaiNumber, packagingCharge }
+ *                 (no verification)
  * @param opts     { actorType: "admin"|"seller"|"system", actorId, now }
  * @returns {{ set: object, unset: string[], before: object, after: object, changed: boolean }}
  * @throws SellerGstError (statusCode 400) for anything invalid
@@ -240,6 +244,17 @@ export function planGstUpdate(current = {}, changes = {}, { actorType = "admin",
     fssaiNumber = value || null;
   }
 
+  let packagingCharge = before.packagingCharge;
+  if (has("packagingCharge")) {
+    const raw = changes.packagingCharge === "" || changes.packagingCharge === null ? 0 : Number(changes.packagingCharge);
+    if (!Number.isFinite(raw) || raw < 0 || raw > MAX_PACKAGING_CHARGE) {
+      throw new SellerGstError(`Packaging charge must be between 0 and ${MAX_PACKAGING_CHARGE}`);
+    }
+    packagingCharge = Math.round(raw * 100) / 100;
+  }
+  // Packaging is charged only by restaurants (part of the restaurant supply).
+  if (businessType !== SELLER_BUSINESS_TYPE.RESTAURANT) packagingCharge = 0;
+
   const remarks = String(changes.remarks ?? "").trim().slice(0, 500);
   const detailsChanged = gstStatus !== before.gstStatus || gstin !== before.gstin;
   let verificationStatus = before.verificationStatus;
@@ -260,7 +275,16 @@ export function planGstUpdate(current = {}, changes = {}, { actorType = "admin",
     verificationStatus = GST_VERIFICATION_STATUS.PENDING;
   }
 
-  const after = { gstStatus, gstin, stateCode, businessType, ecoTaxMechanism, fssaiNumber, verificationStatus };
+  const after = {
+    gstStatus,
+    gstin,
+    stateCode,
+    businessType,
+    ecoTaxMechanism,
+    fssaiNumber,
+    packagingCharge,
+    verificationStatus,
+  };
   const fieldsChanged = Object.keys(after).some((key) => after[key] !== before[key]);
   const changed = fieldsChanged || verificationDecided || Boolean(remarks && isAdmin);
 
@@ -281,7 +305,7 @@ export function planGstUpdate(current = {}, changes = {}, { actorType = "admin",
     updatedByType: actorType,
   };
 
-  const set = { gstStatus, businessType, ecoTaxMechanism, gstVerification };
+  const set = { gstStatus, businessType, ecoTaxMechanism, packagingCharge, gstVerification };
   const unset = [];
   if (gstin) set.gstin = gstin; else unset.push("gstin");
   if (stateCode) set.stateCode = stateCode;

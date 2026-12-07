@@ -381,6 +381,15 @@ const settingSchema = new mongoose.Schema(
             commissionGstRate: { type: Number, default: 18, min: 0, max: 28 },
             commissionDescription: { type: String, trim: true, default: "Marketplace Commission" },
 
+            // --- GST added on top at checkout (utils/gstOnTop.js) ---
+            // Off by default. When on, restaurant food gets restaurantGstRate (Section 9(5),
+            // paid by Zoogno) and every Zoogno fee gets its fee GST rate ADDED to the bill.
+            // Orders priced before keep GST-inclusive pricing.
+            gstOnTopEnabled: { type: Boolean, default: false },
+            gstOnTopFrom: { type: Date, default: null }, // optional cut-over; null = immediately
+            restaurantGstRate: { type: Number, default: 5, min: 0, max: 28 },
+            restaurantSac: { type: String, trim: true, default: "996331" },
+
             // --- Financial Year ---
             fyStartMonth: { type: Number, default: 4, min: 1, max: 12 }, // April = 4
 

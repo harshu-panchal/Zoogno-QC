@@ -1,5 +1,5 @@
 import { jsPDF } from "jspdf";
-import { splitInclusive, getServiceGstRate, getPlatformFundedDiscount } from "./orderGst";
+import { splitInclusive, getServiceGstRate, getPlatformFundedDiscount, feeWithGst } from "./orderGst";
 import { format } from "date-fns";
 import QRCode from 'qrcode';
 
@@ -299,10 +299,12 @@ export const generateAdminInvoicePdf = async (order, settings = {}, returnDocOnl
   const surgeCharge = Number(order?.pricing?.surgeCharge || order?.paymentBreakdown?.surgeChargeCharged || 0);
 
   const adminCharges = [];
-  if (deliveryFee > 0) adminCharges.push({ desc: "Delivery charge", rate: getServiceGstRate(order, "deliveryFee"), amount: deliveryFee, hsn: settings?.hsnCodes?.delivery || "996813" });
-  if (handlingFee > 0) adminCharges.push({ desc: "Handling charge", rate: getServiceGstRate(order, "handlingFee"), amount: handlingFee, hsn: settings?.hsnCodes?.handling || "996711" });
-  if (platformFee > 0) adminCharges.push({ desc: "Platform Fee", rate: getServiceGstRate(order, "platformFee"), amount: platformFee, hsn: "996711" });
-  if (surgeCharge > 0) adminCharges.push({ desc: "Surge Charge", rate: getServiceGstRate(order, "deliveryFee"), amount: surgeCharge, hsn: settings?.hsnCodes?.surge || "999999" });
+  // On GST-on-top orders each amount includes the GST added to the fee, so the split below
+  // shows the fee as the taxable value and the added GST.
+  if (deliveryFee > 0) adminCharges.push({ desc: "Delivery charge", rate: getServiceGstRate(order, "deliveryFee"), amount: feeWithGst(order, "deliveryFee", deliveryFee), hsn: settings?.hsnCodes?.delivery || "996813" });
+  if (handlingFee > 0) adminCharges.push({ desc: "Handling charge", rate: getServiceGstRate(order, "handlingFee"), amount: feeWithGst(order, "handlingFee", handlingFee), hsn: settings?.hsnCodes?.handling || "996711" });
+  if (platformFee > 0) adminCharges.push({ desc: "Platform Fee", rate: getServiceGstRate(order, "platformFee"), amount: feeWithGst(order, "platformFee", platformFee), hsn: "996711" });
+  if (surgeCharge > 0) adminCharges.push({ desc: "Surge Charge", rate: getServiceGstRate(order, "surgeCharge"), amount: feeWithGst(order, "surgeCharge", surgeCharge), hsn: settings?.hsnCodes?.surge || "999999" });
 
   let totalQty = 0;
   let totalAmount = 0;

@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useSettings } from '@core/context/SettingsContext';
 import { generateInvoicePdf } from '@/shared/utils/invoiceGenerator';
 import { generateAdminInvoicePdf } from '@/shared/utils/adminInvoiceGenerator';
-import { getLineGst, getServiceGstRate, splitInclusive } from '@/shared/utils/orderGst';
+import { feeWithGst, getLineGst, getServiceGstRate, isGstOnTop, splitInclusive } from '@/shared/utils/orderGst';
 
 const InvoiceModal = ({ isOpen, onClose, order }) => {
     const { settings } = useSettings();
@@ -35,8 +35,13 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
     const sum = (values) => values.reduce((total, value) => total + value, 0);
     const productGst = sum(items.map(item => (item.gst.recorded && item.gst.applicable ? item.gst.gst : 0)));
     const feeGst = sum(
-        [['deliveryFee', bill.deliveryFee], ['handlingFee', bill.handlingFee], ['platformFee', bill.platformFee]]
-            .map(([key, amount]) => splitInclusive(amount, getServiceGstRate(order, key)).gst),
+        [
+            ['deliveryFee', bill.deliveryFee],
+            ['handlingFee', bill.handlingFee],
+            ['platformFee', bill.platformFee],
+            // Surge carries GST only where GST was added on top.
+            ...(isGstOnTop(order) ? [['surgeCharge', bill.surgeCharge]] : []),
+        ].map(([key, amount]) => splitInclusive(feeWithGst(order, key, amount), getServiceGstRate(order, key)).gst),
     );
     const productGstMissing = items.some(item => !item.gst.recorded);
 

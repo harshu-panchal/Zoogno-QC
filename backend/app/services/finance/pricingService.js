@@ -8,6 +8,7 @@ import {
   COMMISSION_FIXED_RULE,
   COMMISSION_TYPE,
   DELIVERY_PRICING_MODE,
+  GST_PRICING_MODE,
   HANDLING_FEE_STRATEGY,
   HANDLING_FEE_TYPE,
 } from "../../constants/finance.js";
@@ -22,6 +23,12 @@ import { getOrCreateFinanceSettings } from "./financeSettingsService.js";
 import { computeCommissionGstAmount, resolveCommissionGstRate } from "../../utils/commissionGst.js";
 import { computeSellerLineGst } from "../../utils/lineGst.js";
 import { computeSellerTcs } from "../../utils/sellerTcs.js";
+import {
+  finalizeBreakdownTotals,
+  gstOnTopSettings,
+  isRestaurantSupply,
+  MAX_PACKAGING_CHARGE,
+} from "../../utils/gstOnTop.js";
 
 function toObjectIdString(value) {
   if (!value) return "";
@@ -455,6 +462,7 @@ export async function generateOrderPaymentBreakdown({
   platformFundedCouponDiscount = null,
   commissionBase = "discounted",
   sellerTaxProfile = null,
+  packagingCharge = 0,
   offerSnapshot = null,
   couponSnapshot = null,
   tipTotal = 0,
@@ -616,6 +624,26 @@ export async function generateOrderPaymentBreakdown({
     };
   });
 
+  // GST on top (utils/gstOnTop.js): restaurant food carries 5% under Section 9(5), added to the
+  // bill, and the restaurant's packaging charge joins the order. Off: prices stay GST-inclusive.
+  const gstOnTop = gstOnTopSettings(effectiveSettings.gstConfig);
+  const restaurantSupply = isRestaurantSupply(sellerTaxProfile);
+  const section95Applies = gstOnTop.enabled && restaurantSupply;
+  const packaging = section95Applies
+    ? roundCurrency(Math.min(Math.max(Number(packagingCharge) || 0, 0), MAX_PACKAGING_CHARGE))
+    : 0;
+  // Packaging is paid to the restaurant and carries commission at the order's own commission
+  // rate (the commission on the food divided by the food it was charged on).
+  const commissionBaseTotal = lineItems.reduce((sum, line) => sum + Number(line.commissionBaseSubtotal || 0), 0);
+  const packagingCommissionRate = commissionBaseTotal > 0
+    ? Math.min(1, Math.max(0, adminProductCommissionTotal / commissionBaseTotal))
+    : 0;
+  const packagingCommission = roundCurrency(packaging * packagingCommissionRate);
+  if (packaging > 0) {
+    adminProductCommissionTotal = addMoney(adminProductCommissionTotal, packagingCommission);
+    sellerPayoutBeforeOffer = addMoney(sellerPayoutBeforeOffer, packaging - packagingCommission);
+  }
+
   // The seller bears the GST on the commission, the GST TCS and any discount they fund. Netted
   // here, when the amount is frozen on the order, because settlement must never rewrite it.
   const commissionGstRate = resolveCommissionGstRate(effectiveSettings.gstConfig?.commissionGstRate);
@@ -694,34 +722,12 @@ export async function generateOrderPaymentBreakdown({
 
   const normalizedTip = roundCurrency(tipTotal || 0);
 
-  const grandTotal = roundCurrency(
-    Math.max(
-      0,
-      productSubtotal +
-        delivery.deliveryFeeCharged +
-        handlingFeeCharged +
-        platformFeeCharged -
-        normalizedDiscount +
-        normalizedTip,
-    ),
-  );
-
   const riderTipAmount = normalizedTip;
   const riderPayoutTotal = roundCurrency(
     rider.riderPayoutBase +
     rider.riderPayoutDistance +
     rider.riderPayoutBonus +
     riderTipAmount,
-  );
-
-  const platformLogisticsMargin = roundCurrency(
-    delivery.deliveryFeeCharged +
-    handlingFeeCharged +
-    platformFeeCharged -
-    (rider.riderPayoutBase + rider.riderPayoutDistance + rider.riderPayoutBonus),
-  );
-  const platformTotalEarning = roundCurrency(
-    adminProductCommissionTotal + platformLogisticsMargin - resolvedPlatformFunded,
   );
 
   const snapshots = {
@@ -756,7 +762,7 @@ export async function generateOrderPaymentBreakdown({
 
   const itemDiscountTotal = roundCurrency(mrpSubtotal - productSubtotal);
 
-  return {
+  const breakdown = {
     sellerId: sellerIds[0],
     lineItems,
     commissionGstRate,
@@ -764,7 +770,19 @@ export async function generateOrderPaymentBreakdown({
       platformFee: effectiveSettings.gstConfig?.platformFeeGstRate ?? 18,
       deliveryFee: effectiveSettings.gstConfig?.deliveryFeeGstRate ?? 18,
       handlingFee: effectiveSettings.gstConfig?.handlingFeeGstRate ?? 18,
+      // Surge is a delivery charge: same rate as the delivery fee.
+      surgeCharge: effectiveSettings.gstConfig?.deliveryFeeGstRate ?? 18,
     },
+    gstPricingMode: gstOnTop.enabled ? GST_PRICING_MODE.ON_TOP : GST_PRICING_MODE.INCLUSIVE,
+    packagingCharge: packaging,
+    packagingCommission,
+    packagingCommissionRate: roundCurrency(packagingCommissionRate * 100),
+    // Seeded here; finalizeBreakdownTotals fills in the amounts (and redoes them whenever the
+    // discount changes at checkout).
+    section95: section95Applies
+      ? { applicable: true, gstRate: gstOnTop.restaurantGstRate, sac: gstOnTop.restaurantSac }
+      : { applicable: false },
+    taxTotal: 0,
     currency: "INR",
     productSubtotal,
     mrpSubtotal,
@@ -784,7 +802,7 @@ export async function generateOrderPaymentBreakdown({
     offerBudgetRefunded: false,
     offerSnapshot: offerSnapshot || null,
     couponSnapshot: couponSnapshot || null,
-    grandTotal,
+    grandTotal: 0, // set by finalizeBreakdownTotals
     sellerPayoutTotal,
     adminProductCommissionTotal,
     commissionGstAmount,
@@ -807,8 +825,8 @@ export async function generateOrderPaymentBreakdown({
     riderPayoutBonus: rider.riderPayoutBonus,
     riderTipAmount,
     riderPayoutTotal,
-    platformLogisticsMargin,
-    platformTotalEarning,
+    platformLogisticsMargin: 0, // set by finalizeBreakdownTotals
+    platformTotalEarning: 0, // set by finalizeBreakdownTotals
     codCollectedAmount: 0,
     codRemittedAmount: 0,
     codPendingAmount: 0,
@@ -816,4 +834,5 @@ export async function generateOrderPaymentBreakdown({
     distanceKmRounded: delivery.distanceKmRounded,
     snapshots,
   };
+  return finalizeBreakdownTotals(breakdown);
 }

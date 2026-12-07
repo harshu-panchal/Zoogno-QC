@@ -39,6 +39,25 @@ const FIELD_GROUPS = [
     ],
   },
   {
+    title: "GST Added at Checkout",
+    desc: "When on: restaurant food gets its GST (Section 9(5), paid by Zoogno) added to the bill, restaurants' packaging charges apply, and every fee below gets its GST added on top. Orders placed earlier keep GST-inclusive prices. Switch on only after CA sign-off.",
+    fields: [
+      {
+        key: "gstOnTopEnabled",
+        label: "Add GST on top",
+        type: "select",
+        boolean: true,
+        options: [
+          { value: "false", label: "Off — prices and fees include GST (current)" },
+          { value: "true", label: "On — add GST to food and fees" },
+        ],
+      },
+      { key: "gstOnTopFrom", label: "Starting from (optional)", type: "datetime-local" },
+      { key: "restaurantGstRate", label: "Restaurant food GST (%)", placeholder: "5", type: "number", min: 0, max: 28 },
+      { key: "restaurantSac", label: "Restaurant service SAC", placeholder: "996331", type: "text" },
+    ],
+  },
+  {
     title: "Platform Fee (SAC & Rate)",
     desc: "SAC code and GST rate for Zoogno's platform fee charged to customers.",
     fields: [
@@ -82,6 +101,14 @@ const FIELD_GROUPS = [
     ],
   },
 ];
+
+// ISO date from the API -> value for a datetime-local input, in the admin's local time.
+function toLocalInput(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
 
 export default function GstConfig() {
   const [form, setForm] = useState({});
@@ -210,8 +237,10 @@ export default function GstConfig() {
                   </label>
                   {field.type === "select" ? (
                     <select
-                      value={form[field.key] || ""}
-                      onChange={(e) => handleChange(field.key, e.target.value)}
+                      value={field.boolean ? String(form[field.key] === true) : form[field.key] || ""}
+                      onChange={(e) =>
+                        handleChange(field.key, field.boolean ? e.target.value === "true" : e.target.value)
+                      }
                       style={{
                         width: "100%", padding: "9px 12px",
                         borderRadius: 8, border: "1.5px solid #e2e8f0",
@@ -227,13 +256,21 @@ export default function GstConfig() {
                     <input
                       type={field.type || "text"}
                       placeholder={field.placeholder}
-                      value={form[field.key] ?? ""}
+                      value={
+                        field.type === "datetime-local"
+                          ? toLocalInput(form[field.key])
+                          : form[field.key] ?? ""
+                      }
                       min={field.min}
                       max={field.max}
                       step={field.step}
                       maxLength={field.maxLen}
                       onChange={(e) => handleChange(field.key,
-                        field.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value
+                        field.type === "number"
+                          ? (e.target.value === "" ? "" : Number(e.target.value))
+                          : field.type === "datetime-local"
+                          ? (e.target.value ? new Date(e.target.value).toISOString() : null)
+                          : e.target.value
                       )}
                       style={{
                         width: "100%", padding: "9px 12px",

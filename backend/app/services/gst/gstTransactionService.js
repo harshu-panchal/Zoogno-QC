@@ -46,6 +46,7 @@ import {
   COMMISSION_GST_RATE_PERCENT,
 } from "../../constants/finance.js";
 import { orderLineSale, isSellerSupplyTaxable } from "../../utils/lineGst.js";
+import { feeAmountIncludingGst, isGstOnTop } from "../../utils/gstOnTop.js";
 import { SELLER_TAX_PROFILE_FIELDS, sellerForOrderTax } from "../../utils/sellerGst.js";
 import { issueInvoiceForOrder, issueCreditNoteForOrder } from "./invoiceService.js";
 
@@ -332,9 +333,13 @@ async function buildZoognoServiceDocs(ctx) {
   const zoognoInvoiceDate = ctx.deliveredAt;
 
   const serviceLines = [];
+  // Each amount below has its GST backed out. On GST-on-top orders that is the fee PLUS the GST
+  // added to it (frozen on the order), and surge, a delivery charge with its own added GST, is
+  // reported as a second delivery-type line. GST-inclusive orders are reported exactly as before.
+  const onTop = isGstOnTop(breakdown);
 
   // Platform fee
-  const platformFee = roundCurrency(breakdown.platformFeeCharged || 0);
+  const platformFee = feeAmountIncludingGst(breakdown, "platformFee");
   if (platformFee > 0) {
     serviceLines.push({
       serviceType: GST_SERVICE_TYPE.PLATFORM_FEE,
@@ -346,7 +351,7 @@ async function buildZoognoServiceDocs(ctx) {
   }
 
   // Delivery fee
-  const deliveryFee = roundCurrency(breakdown.deliveryFeeCharged || 0);
+  const deliveryFee = feeAmountIncludingGst(breakdown, "deliveryFee");
   if (deliveryFee > 0) {
     serviceLines.push({
       serviceType: GST_SERVICE_TYPE.DELIVERY_FEE,
@@ -356,9 +361,22 @@ async function buildZoognoServiceDocs(ctx) {
       gstRate: breakdown.serviceGstRates?.deliveryFee ?? gstConfig.deliveryFeeGstRate,
     });
   }
+  const surgeCharge = onTop ? feeAmountIncludingGst(breakdown, "surgeCharge") : 0;
+  if (surgeCharge > 0) {
+    serviceLines.push({
+      serviceType: GST_SERVICE_TYPE.DELIVERY_FEE,
+      sacCode: gstConfig.deliveryFeeSac,
+      sacDescription: `${gstConfig.deliveryFeeDescription} (surge)`,
+      amount: surgeCharge,
+      gstRate:
+        breakdown.serviceGstRates?.surgeCharge ??
+        breakdown.serviceGstRates?.deliveryFee ??
+        gstConfig.deliveryFeeGstRate,
+    });
+  }
 
   // Handling fee
-  const handlingFee = roundCurrency(breakdown.handlingFeeCharged || 0);
+  const handlingFee = feeAmountIncludingGst(breakdown, "handlingFee");
   if (handlingFee > 0) {
     serviceLines.push({
       serviceType: GST_SERVICE_TYPE.HANDLING_FEE,

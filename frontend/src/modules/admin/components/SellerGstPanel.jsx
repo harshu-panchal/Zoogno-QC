@@ -70,6 +70,7 @@ const describeChange = (before, after) => {
         ['businessType', 'Business type'],
         ['ecoTaxMechanism', 'Tax mechanism'],
         ['fssaiNumber', 'FSSAI'],
+        ['packagingCharge', 'Packaging ₹'],
     ];
     return fields
         .filter(([key]) => (before?.[key] ?? null) !== (after?.[key] ?? null))
@@ -94,7 +95,13 @@ const SellerGstPanel = ({ sellerId, onUpdated }) => {
     const [history, setHistory] = useState([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
-    const [form, setForm] = useState({ gstStatus: 'UNREGISTERED', gstin: '', businessType: 'GOODS', fssaiNumber: '' });
+    const [form, setForm] = useState({
+        gstStatus: 'UNREGISTERED',
+        gstin: '',
+        businessType: 'GOODS',
+        fssaiNumber: '',
+        packagingCharge: '',
+    });
     const [remarks, setRemarks] = useState('');
 
     const applyResult = useCallback((result) => {
@@ -107,6 +114,7 @@ const SellerGstPanel = ({ sellerId, onUpdated }) => {
             gstin: s.gstin || '',
             businessType: s.businessType || 'GOODS',
             fssaiNumber: s.fssaiNumber || '',
+            packagingCharge: s.packagingCharge ? String(s.packagingCharge) : '',
         });
     }, []);
 
@@ -132,6 +140,7 @@ const SellerGstPanel = ({ sellerId, onUpdated }) => {
                 gstin: form.gstStatus === 'UNREGISTERED' ? '' : form.gstin.trim().toUpperCase(),
                 businessType: form.businessType,
                 fssaiNumber: form.fssaiNumber.trim(),
+                packagingCharge: form.businessType === 'RESTAURANT' ? Number(form.packagingCharge || 0) : 0,
                 ...extra,
             };
             const res = await adminApi.updateSellerGst(sellerId, payload);
@@ -169,7 +178,8 @@ const SellerGstPanel = ({ sellerId, onUpdated }) => {
         form.gstStatus !== (seller.gstStatus || 'UNREGISTERED') ||
         (needsGstin && form.gstin.trim().toUpperCase() !== (seller.gstin || '')) ||
         form.businessType !== (seller.businessType || 'GOODS') ||
-        form.fssaiNumber.trim() !== (seller.fssaiNumber || '');
+        form.fssaiNumber.trim() !== (seller.fssaiNumber || '') ||
+        (form.businessType === 'RESTAURANT' && Number(form.packagingCharge || 0) !== Number(seller.packagingCharge || 0));
     const canDecide = needsGstin && !dirty && seller.gstin;
 
     return (
@@ -248,6 +258,23 @@ const SellerGstPanel = ({ sellerId, onUpdated }) => {
                         className={cn(inputClass, 'font-mono')}
                     />
                 </Field>
+                {form.businessType === 'RESTAURANT' && (
+                    <Field
+                        label="Packaging charge per order (₹)"
+                        hint="Without GST. Paid to the restaurant, less commission; 5% GST is added. Applies once GST on top is switched on."
+                    >
+                        <input
+                            type="number"
+                            min={0}
+                            max={1000}
+                            step="0.5"
+                            value={form.packagingCharge}
+                            onChange={(e) => setForm((f) => ({ ...f, packagingCharge: e.target.value }))}
+                            placeholder="0"
+                            className={inputClass}
+                        />
+                    </Field>
+                )}
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">

@@ -75,6 +75,11 @@ export function normalizeGstConfig(raw = {}, setting = {}) {
     commissionGstRate: raw.commissionGstRate ?? 18,
     commissionDescription: raw.commissionDescription || "Marketplace Commission",
 
+    gstOnTopEnabled: raw.gstOnTopEnabled === true,
+    gstOnTopFrom: raw.gstOnTopFrom || null,
+    restaurantGstRate: raw.restaurantGstRate ?? 5,
+    restaurantSac: raw.restaurantSac || "996331",
+
     fyStartMonth: raw.fyStartMonth ?? 4,
     eInvoiceThreshold: raw.eInvoiceThreshold ?? 50000000,
   };
@@ -90,6 +95,9 @@ export async function updateGstConfig(updates = {}) {
   }
   await Setting.findOneAndUpdate({}, { $set: updatePayload }, { upsert: true, new: true });
   await invalidate(GST_CONFIG_CACHE_KEY);
+  // Checkout reads gstConfig through the finance settings cache: clear it too, or a change
+  // (e.g. switching GST on top on) would not reach new orders until that cache expired.
+  await invalidate(buildKey("finance", "settings"));
   return getGstConfig({ bypassCache: true });
 }
 

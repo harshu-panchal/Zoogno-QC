@@ -96,6 +96,7 @@ function syncLegacyPricing(order) {
     handlingFee: breakdown.handlingFeeCharged || order.pricing?.handlingFee || 0,
     platformFee: breakdown.platformFeeCharged || order.pricing?.platformFee || 0,
     gst: breakdown.taxTotal || order.pricing?.gst || 0,
+    packagingCharge: breakdown.packagingCharge || order.pricing?.packagingCharge || 0,
     tip: breakdown.tipTotal || order.pricing?.tip || 0,
     discount: breakdown.discountTotal || order.pricing?.discount || 0,
     total: breakdown.grandTotal || order.pricing?.total || 0,

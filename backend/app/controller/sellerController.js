@@ -359,6 +359,13 @@ export const updateSellerProfile = async (req, res) => {
     ) {
       gstChanges.fssaiNumber = req.body.fssaiNumber;
     }
+    // Restaurants set their own packaging charge; it changes the 5% GST base, so it is audited.
+    if (
+      req.body.packagingCharge !== undefined &&
+      Number(req.body.packagingCharge || 0) !== Number(seller.packagingCharge || 0)
+    ) {
+      gstChanges.packagingCharge = req.body.packagingCharge;
+    }
     let gstPlan = null;
     if (Object.keys(gstChanges).length > 0) {
       try {
