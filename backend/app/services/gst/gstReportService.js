@@ -20,6 +20,10 @@ import { buildGstFilter } from "./gstTransactionService.js";
 import { buildInvoiceFilter } from "./invoiceService.js";
 import { roundCurrency } from "../../utils/money.js";
 import { getActiveFields, projectRow } from "./gstExportTemplateService.js";
+import { ZOOGNO_REPORTS, generateZoognoReportCsv, generateZoognoReportJson } from "./zoognoReportService.js";
+
+// Reports on Zoogno's own GSTIN, read from its document register (zoognoReportService.js).
+const ZOOGNO_REPORT_FILES = Object.entries(ZOOGNO_REPORTS).map(([reportType, r]) => ({ reportType, name: `${r.name}.csv` }));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CSV Utilities
@@ -1328,6 +1332,7 @@ export async function generateCaPackage(params = {}) {
     generateGstRateSummaryCsv(params),
     generateMoneyBreakdownCsv(params),
   ]);
+  const zoognoReports = await Promise.all(ZOOGNO_REPORT_FILES.map((f) => generateZoognoReportCsv(f.reportType, params)));
 
   return {
     dirName,
@@ -1341,6 +1346,7 @@ export async function generateCaPackage(params = {}) {
       { name: "GST_Reconciliation_Summary.csv", content: reconciliation },
       { name: "GST_Rate_Summary.csv", content: rateSummary },
       { name: "Order_Money_Breakdown.csv", content: moneyBreakdown },
+      ...ZOOGNO_REPORT_FILES.map((f, i) => ({ name: f.name, content: zoognoReports[i] })),
     ],
   };
 }
@@ -1676,6 +1682,8 @@ async function jsonCommissionSummary(params, { perSellerTotal = false } = {}) {
 export async function generateGstReportJson(reportType, params = {}) {
   const generatedAt = new Date().toISOString();
 
+  if (ZOOGNO_REPORTS[reportType]) return generateZoognoReportJson(reportType, params);
+
   if (reportType === "settlement") {
     const { fieldDefs, rows } = await jsonRowsForSettlement(params);
     return { reportType, generatedAt, fields: fieldDefs, totals: sumNumericFields(rows), rows };
@@ -1716,6 +1724,7 @@ export async function generateCaPackageJson(params = {}) {
   const reportTypes = [
     "seller_sales", "gst_rate_summary", "money_breakdown", "documents_issued", "service_invoice", "commission",
     "commission_summary", "seller_commission_summary", "settlement", "reconciliation",
+    ...Object.keys(ZOOGNO_REPORTS),
   ];
   const results = await Promise.all(reportTypes.map((rt) => generateGstReportJson(rt, params)));
   const reports = {};

@@ -49,7 +49,7 @@ export const sellerApi = {
     // Step-up OTP before changing bank/UPI payout details
     sendBankUpdateOtp: (data) => axiosInstance.post('/seller/profile/bank-update/send-otp', data),
     verifyBankUpdateOtp: (data) => axiosInstance.post('/seller/profile/bank-update/verify-otp', data),
-    // GST report download (reportType: seller_sales | documents_issued | commission | settlement)
+    // GST report download (reportType: seller_sales | documents_issued | commission | zoogno_commission | settlement)
     downloadGstReport: (params) => axiosInstance.get('/seller/gst/download', { params, responseType: 'blob' }),
 
     // This seller's OWN issued tax invoices / credit notes / debit notes, each with both numbers.

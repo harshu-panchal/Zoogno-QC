@@ -76,6 +76,12 @@ const GST_REPORT_TYPES = [
     icon: HiOutlineBriefcase,
   },
   {
+    id: "zoogno_commission",
+    label: "My Commission Invoices (CR / CU)",
+    desc: "Zoogno's numbered commission invoices to you, by month - registered sellers can use them for input tax credit",
+    icon: HiOutlineBriefcase,
+  },
+  {
     id: "settlement",
     label: "Settlement Report",
     desc: "Reconciliation of your payouts per settlement",

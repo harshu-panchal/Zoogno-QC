@@ -158,7 +158,8 @@ const InvoiceRegister = () => {
     const handleDownload = async () => {
         setDownloading(true);
         try {
-            const res = await adminFinanceApi.downloadGstReport('documents_issued', buildParams());
+            // The Zoogno register exports its own Table 13 report (filtered by year and dates).
+            const res = await adminFinanceApi.downloadGstReport(zoogno ? 'zoogno_documents_issued' : 'documents_issued', buildParams());
             const blob = res.data;
             if (!(blob instanceof Blob)) throw new Error('Invalid download response');
             if ((blob.type || '').includes('json')) {
@@ -168,7 +169,7 @@ const InvoiceRegister = () => {
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `Documents_Issued_${financialYear || 'ALL'}.csv`;
+            a.download = `${zoogno ? 'Zoogno_' : ''}Documents_Issued_${financialYear || 'ALL'}.csv`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -234,16 +235,15 @@ const InvoiceRegister = () => {
                     >
                         <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /> Refresh
                     </button>
-                    {!zoogno && (
-                        <button
-                            onClick={handleDownload}
-                            disabled={downloading}
-                            className="bg-[#116A29] hover:bg-[#0e5621] disabled:opacity-60 text-white rounded-lg font-bold uppercase shadow-md flex items-center gap-2 px-5 py-2.5 text-sm"
-                        >
-                            <Download className={cn('h-4 w-4', downloading && 'animate-bounce')} />
-                            {downloading ? 'Preparing…' : 'Export CSV'}
-                        </button>
-                    )}
+                    <button
+                        onClick={handleDownload}
+                        disabled={downloading}
+                        title={zoogno ? 'Every ZF / ZS / CR / CU number for the chosen year or dates, with the series summary' : undefined}
+                        className="bg-[#116A29] hover:bg-[#0e5621] disabled:opacity-60 text-white rounded-lg font-bold uppercase shadow-md flex items-center gap-2 px-5 py-2.5 text-sm"
+                    >
+                        <Download className={cn('h-4 w-4', downloading && 'animate-bounce')} />
+                        {downloading ? 'Preparing…' : 'Export CSV'}
+                    </button>
                 </div>
             </div>
 

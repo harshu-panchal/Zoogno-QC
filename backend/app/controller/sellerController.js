@@ -38,6 +38,7 @@ import {
   getZoognoDocumentById,
   listZoognoDocuments,
 } from "../services/gst/zoognoInvoiceService.js";
+import { generateZoognoReportCsv } from "../services/gst/zoognoReportService.js";
 import getPagination from "../utils/pagination.js";
 import {
   getNearbySellerIdsForCustomer,
@@ -541,6 +542,8 @@ const SELLER_GST_REPORT_GENERATORS = {
   documents_issued: { fn: generateDocumentsIssuedCsv, name: "My_Documents_Issued" },
   commission: { fn: generateSellerCommissionCsv, name: "Commission_Invoice_GST" },
   settlement: { fn: generateSettlementReportCsv, name: "Settlement_Report" },
+  // Zoogno's CR / CU commission invoices to this seller (scoped to the token's seller below).
+  zoogno_commission: { fn: (p) => generateZoognoReportCsv("zoogno_commission", p), name: "My_Commission_Invoices" },
 };
 
 export const downloadSellerGstReportController = async (req, res) => {

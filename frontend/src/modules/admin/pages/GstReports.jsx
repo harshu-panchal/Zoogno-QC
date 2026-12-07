@@ -103,6 +103,40 @@ const REPORT_TYPES = [
     color: "#ec4899",
     icon: "📊",
   },
+  // Zoogno's own GSTIN, from its document register (ZF / ZS / CR / CU). Fixed columns: no
+  // field template. Orders priced before GST was added at checkout have no such documents.
+  {
+    id: "section_9_5",
+    label: "Section 9(5) Restaurant Supplies",
+    desc: "Food and packaging Zoogno pays GST on as the operator (ZF), net of credit notes, summarised by restaurant registration, place of supply and rate",
+    color: "#dc2626",
+    icon: "🍽️",
+    noTemplate: true,
+  },
+  {
+    id: "zoogno_commission",
+    label: "Commission Invoices (CR / CU)",
+    desc: "Zoogno's commission invoices to registered (CR, B2B) and unregistered (CU, B2C) sellers, with a monthly summary",
+    color: "#d97706",
+    icon: "🧾",
+    noTemplate: true,
+  },
+  {
+    id: "zoogno_documents_issued",
+    label: "Zoogno Documents Issued",
+    desc: "Every ZF / ZS / CR / CU number, cancelled ones and credit notes included, with the GSTR-1 Table 13 series summary",
+    color: "#0f766e",
+    icon: "🗂️",
+    noTemplate: true,
+  },
+  {
+    id: "zoogno_hsn_summary",
+    label: "Zoogno SAC Summary",
+    desc: "Taxable value and tax on Zoogno's documents by SAC and rate, B2B and B2C, with 9(5) supplies kept apart (GSTR-1 Table 12)",
+    color: "#4f46e5",
+    icon: "🔢",
+    noTemplate: true,
+  },
 ];
 
 const TXN_TYPE_LABELS = {
@@ -785,6 +819,7 @@ export default function GstReports() {
                 <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: "#1e293b" }}>{r.label}</h3>
                 <p style={{ margin: "4px 0 0", fontSize: 12, color: "#64748b", lineHeight: 1.5 }}>{r.desc}</p>
               </div>
+              {!r.noTemplate && (
               <button
                 onClick={() => setTemplateReportType(r.id)}
                 title="Manage export field template"
@@ -795,6 +830,7 @@ export default function GstReports() {
               >
                 <Settings size={15} />
               </button>
+              )}
             </div>
             <div style={{ display: "flex", gap: 8 }}>
               <button

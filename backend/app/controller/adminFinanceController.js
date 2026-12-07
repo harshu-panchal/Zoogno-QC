@@ -7,6 +7,7 @@ import handleResponse from "../utils/helper.js";
 import getPagination from "../utils/pagination.js";
 import { listInvoices, getInvoiceById } from "../services/gst/invoiceService.js";
 import { listZoognoDocuments, getZoognoDocumentById } from "../services/gst/zoognoInvoiceService.js";
+import { ZOOGNO_REPORTS, generateZoognoReportCsv } from "../services/gst/zoognoReportService.js";
 import { getAdminFinanceSummary } from "../services/finance/walletService.js";
 import { getLedgerEntries } from "../services/finance/ledgerService.js";
 import { bulkProcessPayouts } from "../services/finance/payoutService.js";
@@ -507,6 +508,7 @@ export const getAdminInvoiceController = async (req, res) => {
  * GET /finance/gst/download?reportType=seller_sales&...
  * Supported reportType values:
  *   seller_sales | documents_issued | service_invoice | commission | settlement | reconciliation | ca_package
+ *   and, for Zoogno's own GSTIN: zoogno_documents_issued | section_9_5 | zoogno_commission | zoogno_hsn_summary
  */
 export const downloadGstReportController = async (req, res) => {
   try {
@@ -566,6 +568,10 @@ export const downloadGstReportController = async (req, res) => {
       seller_commission_summary: { fn: generateSellerWiseCommissionSummaryCsv, name: "Seller_Wise_Commission_Summary" },
       settlement: { fn: generateSettlementReportCsv, name: "Seller_Settlement" },
       reconciliation: { fn: generateGstReconciliationCsv, name: "GST_Reconciliation_Summary" },
+      // Zoogno's own GSTIN, from its document register (ZF / ZS / CR / CU)
+      ...Object.fromEntries(
+        Object.entries(ZOOGNO_REPORTS).map(([type, r]) => [type, { fn: (p) => generateZoognoReportCsv(type, p), name: r.name }]),
+      ),
     };
 
     const gen = generators[reportType];
