@@ -32,6 +32,8 @@ import {
 import { cn } from '@/lib/utils';
 import { useToast } from '@shared/components/ui/Toast';
 import { generateAdminInvoicePdf } from '@shared/utils/adminInvoiceGenerator';
+import BillPrintButtons from '@shared/invoice/BillPrintButtons';
+import { isGstOnTop } from '@shared/utils/orderGst';
 import OrderEvidencePanel from '../components/penalty/OrderEvidencePanel';
 
 const OrderDetail = () => {
@@ -232,8 +234,12 @@ const OrderDetail = () => {
                         </p>
                     </div>
                 </div>
+                {isGstOnTop(order) ? (
+                    // GST bill from the issued tax documents (ZF, or seller invoice + ZS).
+                    <BillPrintButtons orderId={order.orderId || orderId} allowIssue />
+                ) : (
                 <div className="flex items-center gap-3">
-                    <button 
+                    <button
                         onClick={handlePrintAdminInvoice}
                         disabled={isAdminInvoiceGenerating}
                         className="bg-[#116A29] hover:bg-[#0e5621] text-white rounded-lg font-bold uppercase shadow-md transition-all flex items-center justify-center gap-2 px-5 py-2.5 active:scale-95 text-sm"
@@ -249,6 +255,7 @@ const OrderDetail = () => {
                         Print Seller Invoice
                     </button>
                 </div>
+                )}
 
             </div>
 

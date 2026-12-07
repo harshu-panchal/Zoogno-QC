@@ -1,13 +1,21 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { X, Printer, Download, Share2 } from 'lucide-react';
+import { fetchOrderBill, printBillHtml } from '@/shared/invoice/printBill';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSettings } from '@core/context/SettingsContext';
 import { generateInvoicePdf } from '@/shared/utils/invoiceGenerator';
 import { generateAdminInvoicePdf } from '@/shared/utils/adminInvoiceGenerator';
 import { feeWithGst, getLineGst, getServiceGstRate, isGstOnTop, splitInclusive } from '@/shared/utils/orderGst';
 
+const BILL_REASON = {
+    NOT_YET_ISSUED: 'Your tax invoice is issued when your order is picked up.',
+    CANCELLED: 'This order was cancelled, so no tax invoice was issued.',
+};
+
 const InvoiceModal = ({ isOpen, onClose, order }) => {
     const { settings } = useSettings();
+    const [billBusy, setBillBusy] = useState(false);
+    const [billMessage, setBillMessage] = useState('');
     const appName = settings?.appName || 'App';
     const primaryColor = settings?.primaryColor || 'var(--primary)';
     if (!order) return null;
@@ -47,6 +55,24 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
 
     const handlePrint = () => {
         window.print();
+    };
+
+    // The browser's print dialog also offers "Save as PDF".
+    const handleOfficialBill = async () => {
+        setBillBusy(true);
+        setBillMessage('');
+        try {
+            const result = await fetchOrderBill(displayOrderId);
+            if (!result.available) {
+                setBillMessage(BILL_REASON[result.reason] || 'The tax invoice is not available yet.');
+                return;
+            }
+            await printBillHtml(result, 'a4');
+        } catch (error) {
+            setBillMessage(error?.response?.data?.message || 'Could not load the tax invoice. Please try again.');
+        } finally {
+            setBillBusy(false);
+        }
     };
 
     const handleSaveCombinedPdf = async () => {
@@ -216,6 +242,15 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
                             </div>
 
                             {/* Footer Actions */}
+                            {isGstOnTop(order) ? (
+                            <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex flex-col gap-2">
+                                {/* GST-on-top orders: the official tax invoice, from the issued documents */}
+                                <button onClick={handleOfficialBill} disabled={billBusy} className="w-full py-3 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-colors shadow-lg disabled:opacity-60" style={{ backgroundColor: primaryColor }}>
+                                    <Download size={18} /> {billBusy ? 'Preparing…' : 'Tax invoice - Print / Save as PDF'}
+                                </button>
+                                {billMessage && <p className="text-center text-xs font-semibold text-slate-500">{billMessage}</p>}
+                            </div>
+                            ) : (
                             <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex gap-3">
                                 <button onClick={handlePrint} className="flex-1 py-3 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-colors shadow-lg" style={{ backgroundColor: primaryColor }}>
                                     <Printer size={18} /> Print
@@ -224,6 +259,7 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
                                     <Download size={18} /> Save PDF
                                 </button>
                             </div>
+                            )}
 
                             <style>
                                 {`

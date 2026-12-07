@@ -65,6 +65,7 @@ import {
   cancelInvoiceForOrder,
 } from "../services/gst/invoiceService.js";
 import { createCreditNoteForReturn } from "../services/gst/gstTransactionService.js";
+import { getBillForOrder } from "../services/gst/billService.js";
 import {
   forceOrderStatus,
   normalizeForcedStatus,
@@ -303,6 +304,35 @@ export const getOrderDetails = async (req, res) => {
   } catch (error) {
     if (!error.statusCode || error.statusCode === 500) {
       logger.error("Error fetching order details", {
+        scope: "ORDER_ERROR",
+        orderId: req.params?.orderId,
+        userId: req.user?.id,
+        correlationId: req.correlationId,
+        error,
+      });
+    }
+    return handleResponse(res, error.statusCode || 500, error.message);
+  }
+};
+
+/* ===============================
+   ORDER BILL (A4 / thermal)
+================================ */
+// The printable bill, assembled from the order's issued tax documents. Same access as the order
+// details, minus delivery partners. `?issue=1` lets the seller (or admin) print before pickup:
+// the document is then issued now. Orders priced before GST was added at checkout answer
+// { available: false, reason: "LEGACY_ORDER" } and the apps use their existing invoice.
+export const getOrderBill = async (req, res) => {
+  try {
+    const bill = await getBillForOrder(req.params.orderId, {
+      userId: req.user?.id ?? req.user?._id,
+      role: req.user?.role,
+      issue: ["1", "true"].includes(String(req.query?.issue || "").toLowerCase()),
+    });
+    return handleResponse(res, 200, bill.available ? "Bill fetched" : "Bill not available", bill);
+  } catch (error) {
+    if (!error.statusCode || error.statusCode === 500) {
+      logger.error("Error building order bill", {
         scope: "ORDER_ERROR",
         orderId: req.params?.orderId,
         userId: req.user?.id,

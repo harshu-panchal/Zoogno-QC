@@ -49,6 +49,9 @@ import OrderBasketScannerModal from '../components/OrderBasketScannerModal';
 import BasketManualSelectModal from '../components/BasketManualSelectModal';
 import { generateInvoicePdf } from '@/shared/utils/invoiceGenerator';
 import { generateAdminInvoicePdf } from '@/shared/utils/adminInvoiceGenerator';
+import BillPrintButtons from '@/shared/invoice/BillPrintButtons';
+import { fetchOrderBill, printBillHtml } from '@/shared/invoice/printBill';
+import { isGstOnTop } from '@/shared/utils/orderGst';
 import { useSettings } from '@core/context/SettingsContext';
 import { generateBagQRDataURL } from '@/shared/utils/qrBagUtils';
 import { createPortal } from 'react-dom';
@@ -788,11 +791,29 @@ const Orders = () => {
             return;
         }
         try {
+            // Orders priced with GST on top print their GST bill (from the issued documents); the
+            // older orders keep the PDF invoices. Bills not issued yet are skipped, never issued here.
+            const gstOrders = filteredOrders.filter(isGstOnTop);
+            const legacyOrders = filteredOrders.filter((o) => !isGstOnTop(o));
             showToast(`Generating invoices for ${filteredOrders.length} orders...`, "info");
+
+            if (gstOrders.length > 0) {
+                const results = await Promise.allSettled(gstOrders.map((o) => fetchOrderBill(o.id || o._id)));
+                const bills = results
+                    .filter((r) => r.status === "fulfilled" && r.value?.available)
+                    .map((r) => r.value);
+                const skipped = gstOrders.length - bills.length;
+                if (bills.length > 0) await printBillHtml(bills, "a4");
+                if (skipped > 0) {
+                    showToast(`${skipped} order(s) skipped: their tax invoice is not issued yet`, "warning");
+                }
+            }
+            if (legacyOrders.length === 0) return;
+
             const { jsPDF } = await import('jspdf');
             const doc = new jsPDF();
-            for (let i = 0; i < filteredOrders.length; i++) {
-                const order = filteredOrders[i];
+            for (let i = 0; i < legacyOrders.length; i++) {
+                const order = legacyOrders[i];
                 if (i > 0) doc.addPage();
 
                 // Seller Invoice
@@ -1160,6 +1181,18 @@ const Orders = () => {
                                                                 >
                                                                     <HiOutlineEye className="h-4 w-4" />
                                                                 </button>
+                                                                {isGstOnTop(order) ? (
+                                                                    <div onClick={(e) => e.stopPropagation()}>
+                                                                        <BillPrintButtons
+                                                                            orderId={order.id || order._id}
+                                                                            formats={['80mm']}
+                                                                            allowIssue
+                                                                            label={null}
+                                                                            buttonClassName="px-2 py-1 text-[11px]"
+                                                                        />
+                                                                    </div>
+                                                                ) : (
+                                                                <>
                                                                 <button
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
@@ -1186,6 +1219,8 @@ const Orders = () => {
                                                                 >
                                                                     <HiOutlinePrinter className="h-4 w-4" />
                                                                 </button>
+                                                                </>
+                                                                )}
                                                                 {order.status === 'Pending' && (
                                                                     <>
                                                                         <button
@@ -1390,6 +1425,15 @@ const Orders = () => {
                                             </div>
                                         </div>
                                         <div className="flex gap-2 items-center">
+                                            {isGstOnTop(selectedOrder) ? (
+                                                <BillPrintButtons
+                                                    orderId={selectedOrder.id || selectedOrder._id}
+                                                    formats={['80mm', '58mm', 'a4']}
+                                                    allowIssue
+                                                    label={null}
+                                                    buttonClassName="px-2 py-1 text-[11px]"
+                                                />
+                                            ) : (
                                             <button
                                                 onClick={() => generateInvoicePdf(selectedOrder, settings, false, null, linkedBag, linkedBasket)}
                                                 className="p-2 hover:bg-brand-50 hover:text-brand-600 rounded-xl transition-colors text-slate-500 shadow-sm ring-1 ring-slate-200"
@@ -1397,6 +1441,7 @@ const Orders = () => {
                                             >
                                                 <HiOutlinePrinter className="h-4 w-4 sm:h-5 sm:w-5" />
                                             </button>
+                                            )}
                                             <button onClick={() => setIsDetailsModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-600">
                                                 <HiOutlineXMark className="h-5 w-5" />
                                             </button>

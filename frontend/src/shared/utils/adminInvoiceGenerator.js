@@ -1,69 +1,11 @@
 import { jsPDF } from "jspdf";
 import { splitInclusive, getServiceGstRate, getPlatformFundedDiscount, feeWithGst } from "./orderGst";
 import { format } from "date-fns";
+import { amountInWords } from "../invoice/amountInWords";
 import QRCode from 'qrcode';
 
-/**
- * Helper to convert number to words
- */
-function numberToWords(amount) {
-  const units = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
-  const teens = ["Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
-  const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
-  const scales = ["", "Thousand", "Million", "Billion"];
-
-  if (amount === 0) return "Zero Rupees Only";
-
-  let rupeePart = Math.floor(amount);
-  const paisePart = Math.round((amount - rupeePart) * 100);
-
-  function convertGroup(n) {
-    let str = "";
-    if (n > 99) {
-      str += units[Math.floor(n / 100)] + " Hundred ";
-      n %= 100;
-    }
-    if (n > 9 && n < 20) {
-      str += teens[n - 10] + " ";
-    } else {
-      if (n >= 20) {
-        str += tens[Math.floor(n / 10)] + " ";
-        n %= 10;
-      }
-      if (n > 0) {
-        str += units[n] + " ";
-      }
-    }
-    return str.trim();
-  }
-
-  if (rupeePart === 0) {
-    return paisePart > 0 ? `${paisePart} Paise Only` : "Zero Rupees Only";
-  }
-
-  let words = "";
-  let scaleIdx = 0;
-
-  while (rupeePart > 0) {
-    const group = rupeePart % 1000;
-    if (group !== 0) {
-      const groupWords = convertGroup(group);
-      words = groupWords + " " + scales[scaleIdx] + " " + words;
-    }
-    rupeePart = Math.floor(rupeePart / 1000);
-    scaleIdx++;
-  }
-
-  words = words.trim() + " Rupees And ";
-
-  if (paisePart > 0) {
-    words += convertGroup(paisePart) + " Paise Only";
-  } else {
-    words += "Zero Paisa Only";
-  }
-
-  return words;
-}
+// Indian numbering (lakh, crore); paise only when there are some.
+const numberToWords = (amount) => amountInWords(amount);
 
 const chunkString = (str, length) => {
   if (!str) return "";

@@ -25,6 +25,8 @@ import BagManualSelectModal from './BagManualSelectModal';
 import OrderBasketScannerModal from './OrderBasketScannerModal';
 import BasketManualSelectModal from './BasketManualSelectModal';
 import { generateInvoicePdf } from '@/shared/utils/invoiceGenerator';
+import BillPrintButtons from '@/shared/invoice/BillPrintButtons';
+import { isGstOnTop } from '@/shared/utils/orderGst';
 import { generateBagQRDataURL } from '@/shared/utils/qrBagUtils';
 import { useSettings } from '@core/context/SettingsContext';
 import { useToast } from '@shared/components/ui/Toast';
@@ -296,6 +298,16 @@ const OrderDetailModal = ({ order, isOpen, onClose, onStatusUpdate, onRefresh })
                                     </div>
                                 </div>
                                 <div className="flex gap-2 items-center shrink-0">
+                                    {isGstOnTop(localOrder) ? (
+                                        // GST bill from the issued tax documents; thermal sizes first for the counter printer.
+                                        <BillPrintButtons
+                                            orderId={localOrder.id || localOrder._id}
+                                            formats={['80mm', '58mm', 'a4']}
+                                            allowIssue
+                                            label={null}
+                                            buttonClassName="px-2 py-1 text-[11px]"
+                                        />
+                                    ) : (
                                     <button
                                         onClick={() => generateInvoicePdf(localOrder, settings, false, null, linkedBag, linkedBasket)}
                                         className="p-2 hover:bg-brand-50 hover:text-brand-600 rounded-xl transition-colors text-slate-500 shadow-sm ring-1 ring-slate-200"
@@ -303,6 +315,7 @@ const OrderDetailModal = ({ order, isOpen, onClose, onStatusUpdate, onRefresh })
                                     >
                                         <HiOutlinePrinter className="h-4 w-4 sm:h-5 sm:w-5" />
                                     </button>
+                                    )}
                                     <button onClick={onClose} className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-600">
                                         <HiOutlineXMark className="h-5 w-5" />
                                     </button>
