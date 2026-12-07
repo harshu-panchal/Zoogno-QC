@@ -13,6 +13,9 @@ import { calculateDynamicDeliveryTime } from "./productController.js";
 import { handleResponse } from "../utils/helper.js";
 import mongoose from "mongoose";
 import { invalidateSellerName } from "../services/entityNameCache.js";
+import { normalizeFssai, normalizeGstin, planGstUpdate } from "../utils/sellerGst.js";
+import { applyGstPlanToDocument, recordGstAudit } from "../services/sellerGstService.js";
+import { SELLER_GST_AUDIT_ACTION } from "../constants/finance.js";
 import { getIO } from "../socket/socketManager.js";
 import { invalidate, buildKey } from "../services/cacheService.js";
 import {
@@ -342,7 +345,32 @@ export const updateSellerProfile = async (req, res) => {
     if (panNumber !== undefined) seller.panNumber = panNumber;
     if (cinNumber !== undefined) seller.cinNumber = cinNumber;
     if (tradeLicenseNumber !== undefined) seller.tradeLicenseNumber = tradeLicenseNumber;
-    if (gstin !== undefined) seller.gstin = gstin;
+    // GST details: only a real change is processed (the profile form echoes the stored GSTIN on
+    // every save, and an old, invalid GSTIN must not block unrelated edits). A changed GSTIN is
+    // validated and goes back to PENDING verification, so invoices treat the seller as
+    // unregistered until an admin verifies it again.
+    const gstChanges = {};
+    if (gstin !== undefined && normalizeGstin(gstin) !== normalizeGstin(seller.gstin)) {
+      gstChanges.gstin = gstin;
+    }
+    if (
+      req.body.fssaiNumber !== undefined &&
+      normalizeFssai(req.body.fssaiNumber) !== normalizeFssai(seller.fssaiNumber)
+    ) {
+      gstChanges.fssaiNumber = req.body.fssaiNumber;
+    }
+    let gstPlan = null;
+    if (Object.keys(gstChanges).length > 0) {
+      try {
+        gstPlan = planGstUpdate(seller.toObject(), gstChanges, {
+          actorType: "seller",
+          actorId: seller._id,
+        });
+      } catch (gstError) {
+        return handleResponse(res, gstError.statusCode || 400, gstError.message);
+      }
+      applyGstPlanToDocument(seller, gstPlan);
+    }
     if (description !== undefined) seller.description = description;
     if (category !== undefined) seller.category = category;
     if (req.body.storefrontImage !== undefined) seller.storefrontImage = req.body.storefrontImage;
@@ -419,6 +447,21 @@ export const updateSellerProfile = async (req, res) => {
     }
 
     const updatedSeller = await seller.save();
+
+    if (gstPlan?.changed) {
+      try {
+        await recordGstAudit({
+          sellerId: seller._id,
+          action: SELLER_GST_AUDIT_ACTION.SELLER_UPDATE,
+          before: gstPlan.before,
+          after: gstPlan.after,
+          actorType: "seller",
+          actorId: seller._id,
+        });
+      } catch (auditError) {
+        console.error("Failed to record seller GST audit", auditError);
+      }
+    }
     await updatedSeller.populate("zone", "name");
 
     // Invalidate cached seller name in case shopName changed

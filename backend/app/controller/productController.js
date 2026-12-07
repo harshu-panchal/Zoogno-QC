@@ -1,3 +1,4 @@
+import { SELLER_TAX_PROFILE_FIELDS, taxProfileForSeller } from "../utils/sellerGst.js";
 import Product from "../models/product.js";
 import Category from "../models/category.js";
 import { generateUniqueRandomSku } from "../services/skuService.js";
@@ -1471,7 +1472,9 @@ export const getSettlementPreview = async (req, res) => {
        ? commissionConfig
        : resolveCommissionConfig(category);
 
-    const seller = await Seller.findById(req.user.id).select("gstStatus gstin ecoTaxMechanism").lean();
+    const seller = taxProfileForSeller(
+      await Seller.findById(req.user.id).select(SELLER_TAX_PROFILE_FIELDS).lean(),
+    );
     const { tcsRate, tcsAmount } = computeSellerTcs({
       lineItems: [{ itemSubtotal: effectivePrice, gstRate: gstRate ?? 18, hsnCode }],
       seller,

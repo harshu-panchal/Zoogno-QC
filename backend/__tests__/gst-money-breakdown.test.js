@@ -21,7 +21,7 @@ jest.unstable_mockModule("../app/models/gstTransaction.js", () => ({
 }));
 jest.unstable_mockModule("../app/models/seller.js", () => ({
   default: {
-    findById: () => chain({ shopName: "Veg Mart", gstin: "21ABCDE1234F1Z5", gstStatus: "REGISTERED", stateCode: "21" }),
+    findById: () => chain({ shopName: "Veg Mart", gstin: "21ABCDE1234F1ZC", gstStatus: "REGISTERED", gstVerification: { status: "VERIFIED" }, stateCode: "21" }),
   },
 }));
 jest.unstable_mockModule("../app/models/customer.js", () => ({ default: { findById: () => chain({ name: "Asha" }) } }));

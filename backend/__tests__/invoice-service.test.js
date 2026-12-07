@@ -138,8 +138,9 @@ function makeSeller(over = {}) {
   const s = {
     _id: oid(),
     shopName: "Dine in Dime",
-    gstin: "21ABCDE1234F1Z5",
+    gstin: "21ABCDE1234F1ZC",
     gstStatus: "REGISTERED",
+    gstVerification: { status: "VERIFIED" },
     stateCode: "21",
     ...over,
   };
@@ -206,7 +207,7 @@ describe("issueInvoiceForOrder", () => {
       issueTrigger: "DISPATCH",
       orderRefId: order.orderId,
       sellerPrefix: "DID",
-      sellerGstin: "21ABCDE1234F1Z5",
+      sellerGstin: "21ABCDE1234F1ZC",
     });
     // 2 x 100 @18% + 1 x 50 @5%
     // 200 at 18% and 50 at 5%, both GST-inclusive: the invoice totals what the customer paid.
@@ -328,6 +329,24 @@ describe("issueInvoiceForOrder", () => {
   test("unregistered / composition sellers get a Bill of Supply, flagged for the consultant", async () => {
     const s = makeSeller({ gstStatus: "UNREGISTERED", gstin: undefined });
     const { invoice } = await svc.issueInvoiceForOrder(makeOrder(s));
+    expect(invoice.documentKind).toBe("BILL_OF_SUPPLY");
+    expect(invoice.sellerGstin).toBeNull();
+  });
+
+  test("a registered seller not yet verified by admin is billed without GST or GSTIN", async () => {
+    const s = makeSeller({ gstVerification: { status: "PENDING" } });
+    const { invoice } = await svc.issueInvoiceForOrder(makeOrder(s));
+    expect(invoice.documentKind).toBe("BILL_OF_SUPPLY");
+    expect(invoice.sellerGstin).toBeNull();
+    expect(invoice.gstAmount).toBe(0);
+  });
+
+  test("the GST position frozen on the order wins over a later verification", async () => {
+    const s = makeSeller(); // verified now
+    const order = makeOrder(s, {
+      paymentBreakdown: { sellerTaxProfile: { gstStatus: "UNREGISTERED", gstin: null } },
+    });
+    const { invoice } = await svc.issueInvoiceForOrder(order);
     expect(invoice.documentKind).toBe("BILL_OF_SUPPLY");
     expect(invoice.sellerGstin).toBeNull();
   });

@@ -1,3 +1,4 @@
+import { SELLER_TAX_PROFILE_FIELDS, taxProfileForSeller } from "../utils/sellerGst.js";
 import Seller from "../models/seller.js";
 import Category from "../models/category.js";
 import BestOfferListing from "../models/bestOfferListing.js";
@@ -465,9 +466,10 @@ export async function buildCheckoutPricingSnapshot({
     let platformOfferVal = offerRes.platformFundedOfferDiscount;
     let offerSnapshotVal = offerRes.offerSnapshot;
 
-    const sellerTaxQuery = Seller.findById(sellerId).select("gstStatus gstin ecoTaxMechanism").lean();
+    // Effective profile: a registration counts only once an admin has verified it.
+    const sellerTaxQuery = Seller.findById(sellerId).select(SELLER_TAX_PROFILE_FIELDS).lean();
     if (session) sellerTaxQuery.session(session);
-    const sellerTaxProfile = await sellerTaxQuery;
+    const sellerTaxProfile = taxProfileForSeller(await sellerTaxQuery);
 
     const buildBreakdownFor = (od, sf, po) =>
       generateOrderPaymentBreakdown({

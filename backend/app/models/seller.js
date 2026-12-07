@@ -100,6 +100,39 @@ const sellerSchema = new mongoose.Schema(
       index: true,
     },
 
+    // Admin's verification of the declared GST details. Tax and invoices use a registration only
+    // once it is VERIFIED (utils/sellerGst.js effectiveGstStatus). History: SellerGstAudit.
+    gstVerification: {
+      status: {
+        type: String,
+        enum: ["PENDING", "VERIFIED", "REJECTED", "NOT_APPLICABLE"],
+      },
+      gstin: { type: String, trim: true }, // the GSTIN the decision was about
+      method: { type: String, trim: true }, // MANUAL (admin) | SYSTEM
+      verifiedAt: { type: Date },
+      verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin" },
+      remarks: { type: String, trim: true },
+      lastCheckedAt: { type: Date },
+      updatedAt: { type: Date },
+      updatedBy: { type: mongoose.Schema.Types.ObjectId },
+      updatedByType: { type: String, trim: true }, // admin | seller | system
+    },
+
+    // RESTAURANT sales are restaurant service on which Zoogno pays GST under Section 9(5);
+    // GOODS sellers follow their own GST status.
+    businessType: {
+      type: String,
+      enum: ["RESTAURANT", "GOODS"],
+      default: "GOODS",
+      index: true,
+    },
+
+    // 14-digit FSSAI licence number, printed on food invoices (the licence file is in documents).
+    fssaiNumber: {
+      type: String,
+      trim: true,
+    },
+
     // Statutory invoice series prefix (1-3 chars of A-Z0-9), assigned once on the seller's
     // first invoice and then IMMUTABLE - changing it would break the seller's series
     // continuity. Unique across sellers so a seller invoice number identifies one seller.

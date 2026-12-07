@@ -314,6 +314,13 @@ const orderSchema = new mongoose.Schema(
       tcsAmount: { type: Number, default: 0 },
       tcsTaxableValue: { type: Number, default: 0 },
       tcsExclusionReason: { type: String, default: null },
+      // Seller GST position the order was priced under (effective = verified status).
+      sellerTaxProfile: {
+        gstStatus: { type: String, default: null },
+        gstin: { type: String, default: null },
+        ecoTaxMechanism: { type: String, default: null },
+        businessType: { type: String, default: null },
+      },
       riderPayoutBase: { type: Number, default: 0 },
       riderPayoutDistance: { type: Number, default: 0 },
       riderPayoutBonus: { type: Number, default: 0 },

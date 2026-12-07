@@ -149,6 +149,29 @@ export const SELLER_GST_STATUS = {
   COMPOSITION: "COMPOSITION",
 };
 
+// What the seller sells. Restaurants supply restaurant service, on which Zoogno pays GST under
+// Section 9(5) whatever the restaurant's own GST registration; goods sellers follow their status.
+export const SELLER_BUSINESS_TYPE = {
+  RESTAURANT: "RESTAURANT",
+  GOODS: "GOODS",
+};
+
+// Admin's check of the GST details a seller declared. Only a VERIFIED registration is used for
+// invoices and tax; an unverified one is treated as unregistered.
+export const GST_VERIFICATION_STATUS = {
+  PENDING: "PENDING",
+  VERIFIED: "VERIFIED",
+  REJECTED: "REJECTED",
+  NOT_APPLICABLE: "NOT_APPLICABLE", // unregistered seller: nothing to verify
+};
+
+export const SELLER_GST_AUDIT_ACTION = {
+  SIGNUP: "SIGNUP",
+  SELLER_UPDATE: "SELLER_UPDATE",
+  ADMIN_UPDATE: "ADMIN_UPDATE",
+  MIGRATION: "MIGRATION",
+};
+
 export const ECO_TAX_MECHANISM = {
   SECTION_52_TCS: "SECTION_52_TCS",   // ECO collects TCS and remits; seller raises invoice
   SECTION_9_5: "SECTION_9_5",         // ECO is deemed supplier; ECO raises invoice & pays GST
@@ -238,6 +261,9 @@ export const ALL_TAX_DOCUMENT_KINDS = Object.values(TAX_DOCUMENT_KIND);
 export const ALL_INVOICE_ISSUE_TRIGGERS = Object.values(INVOICE_ISSUE_TRIGGER);
 
 export const ALL_SELLER_GST_STATUSES = Object.values(SELLER_GST_STATUS);
+export const ALL_SELLER_BUSINESS_TYPES = Object.values(SELLER_BUSINESS_TYPE);
+export const ALL_GST_VERIFICATION_STATUSES = Object.values(GST_VERIFICATION_STATUS);
+export const ALL_SELLER_GST_AUDIT_ACTIONS = Object.values(SELLER_GST_AUDIT_ACTION);
 export const ALL_ECO_TAX_MECHANISMS = Object.values(ECO_TAX_MECHANISM);
 export const ALL_GST_SUPPLY_TYPES = Object.values(GST_SUPPLY_TYPE);
 export const ALL_GST_TXN_TYPES = Object.values(GST_TXN_TYPE);

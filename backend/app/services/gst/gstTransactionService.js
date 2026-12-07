@@ -46,6 +46,7 @@ import {
   COMMISSION_GST_RATE_PERCENT,
 } from "../../constants/finance.js";
 import { orderLineSale, isSellerSupplyTaxable } from "../../utils/lineGst.js";
+import { SELLER_TAX_PROFILE_FIELDS, sellerForOrderTax } from "../../utils/sellerGst.js";
 import { issueInvoiceForOrder, issueCreditNoteForOrder } from "./invoiceService.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -78,7 +79,10 @@ export async function createGstTransactionsForOrder(order, { session, payoutRef 
     // Fetch seller & customer data
     const [seller, customer] = await Promise.all([
       order.seller
-        ? Seller.findById(order.seller).select("name shopName gstin gstStatus stateCode state ecoTaxMechanism").lean()
+        ? Seller.findById(order.seller)
+            .select(`name shopName state ${SELLER_TAX_PROFILE_FIELDS}`)
+            .lean()
+            .then((s) => sellerForOrderTax(s, order))
         : null,
       order.customer
         ? User.findById(order.customer).select("name email phone addresses").lean()

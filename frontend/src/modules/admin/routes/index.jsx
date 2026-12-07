@@ -42,6 +42,7 @@ const Dashboard = React.lazy(() => import("../pages/Dashboard"));
 const GstReports = React.lazy(() => import("../pages/GstReports"));
 const GstConfig = React.lazy(() => import("../pages/GstConfig"));
 const InvoiceRegister = React.lazy(() => import("../pages/InvoiceRegister"));
+const SellerGstVerification = React.lazy(() => import("../pages/SellerGstVerification"));
 const CategoryManagement = React.lazy(
   () => import("../pages/CategoryManagement"),
 );
@@ -236,6 +237,7 @@ const navItems = [
     color: "violet",
     permission: "wallet",
     children: [
+      { label: "Seller GST Verification", path: "/admin/gst/sellers" },
       { label: "Invoice Register", path: "/admin/gst/invoices" },
       { label: "Download Reports", path: "/admin/gst/reports" },
       { label: "GST Tax Config", path: "/admin/gst/config" },
@@ -466,6 +468,7 @@ const AdminRoutes = () => {
         <Route path="/wallet" element={hasAccess("wallet") ? <AdminWallet /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/earnings" element={hasAccess("wallet") ? <AdminEarnings /> : <Navigate to="/admin/profile" replace />} />
         {/* GST Reports & Config */}
+        <Route path="/gst/sellers" element={hasAccess("wallet") ? <SellerGstVerification /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/gst/invoices" element={hasAccess("wallet") ? <InvoiceRegister /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/gst/reports" element={hasAccess("wallet") ? <GstReports /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/gst/config" element={hasAccess("wallet") ? <GstConfig /> : <Navigate to="/admin/profile" replace />} />

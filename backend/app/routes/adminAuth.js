@@ -46,7 +46,10 @@ import {
     deleteSeller,
     forceToggleStoreStatus,
     updateSellerTaxTreatment,
-    updateSellerStorefrontImage
+    updateSellerStorefrontImage,
+    listSellerGstReview,
+    getSellerGst,
+    updateSellerGstDetails
 } from "../controller/adminController.js";
 import {
     exportAdminFinanceStatementController,
@@ -213,6 +216,10 @@ router.get("/sellers", verifyToken, allowRoles("admin"), getSellers);
 router.get("/sellers/locations", verifyToken, allowRoles("admin"), getSellerLocations);
 router.get("/sellers/active", verifyToken, allowRoles("admin"), getActiveSellers);
 router.get("/sellers/pending", verifyToken, allowRoles("admin"), getPendingSellers);
+// Seller GST details & verification (static path must stay above the /sellers/:id routes).
+router.get("/sellers/gst-review", verifyToken, allowRoles("admin"), listSellerGstReview);
+router.get("/sellers/:id/gst", verifyToken, allowRoles("admin"), getSellerGst);
+router.patch("/sellers/:id/gst", verifyToken, allowRoles("admin"), updateSellerGstDetails);
 
 const upload = multer({ storage: multer.memoryStorage() });
 

@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { adminApi } from "../services/adminApi";
+import SellerGstPanel from "../components/SellerGstPanel";
 
 const SORT_OPTIONS = [
   { value: "recent", label: "Newest first" },
@@ -755,6 +756,29 @@ const ActiveSellers = () => {
                           <span>Last order</span>
                           <span>{selectedSeller.lastOrderLabel || "No orders yet"}</span>
                         </div>
+                      </div>
+                    </div>
+
+                    {/* GST verification: only a verified GSTIN is used for tax */}
+                    <div className="space-y-3">
+                      <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">
+                        GST Verification
+                      </p>
+                      <div className="p-4 bg-white rounded-2xl ring-1 ring-slate-100">
+                        <SellerGstPanel
+                          key={`${selectedSeller.id}-${selectedSeller.ecoTaxMechanism}`}
+                          sellerId={selectedSeller.id}
+                          onUpdated={(gst) => {
+                            setRefreshTick(v => v + 1);
+                            setSelectedSeller(prev => prev ? {
+                              ...prev,
+                              gstin: gst.gstin || "N/A",
+                              gstStatus: gst.gstStatus,
+                              businessType: gst.businessType,
+                              ecoTaxMechanism: gst.ecoTaxMechanism || prev.ecoTaxMechanism,
+                            } : null);
+                          }}
+                        />
                       </div>
                     </div>
 

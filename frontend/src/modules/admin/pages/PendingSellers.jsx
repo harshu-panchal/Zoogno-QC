@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import { adminApi } from '../services/adminApi';
+import SellerGstPanel, { VerificationBadge } from '../components/SellerGstPanel';
 
 const PendingSellers = () => {
     const navigate = useNavigate();
@@ -243,10 +244,16 @@ const PendingSellers = () => {
                                                 <div className="flex items-center gap-1 mt-0.5">
                                                     <p className="text-[10px] font-bold text-slate-400">{s.ownerName}</p>
                                                     <span className="text-[10px] text-slate-300">•</span>
-                                                    {s.gstStatus === "REGISTERED" ? (
-                                                        <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 uppercase tracking-wider">GST Registered</span>
+                                                    {s.gstStatus === "REGISTERED" || s.gstStatus === "COMPOSITION" ? (
+                                                        <>
+                                                            <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100 uppercase tracking-wider">GST {s.gstStatus === "COMPOSITION" ? "Composition" : "Registered"}</span>
+                                                            <VerificationBadge status={s.gstVerificationStatus} />
+                                                        </>
                                                     ) : (
                                                         <span className="text-[9px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded uppercase tracking-wider">Unregistered GST</span>
+                                                    )}
+                                                    {s.businessType === "RESTAURANT" && (
+                                                        <span className="text-[9px] font-bold text-orange-600 bg-orange-50 px-1.5 py-0.5 rounded border border-orange-100 uppercase tracking-wider">Restaurant</span>
                                                     )}
                                                 </div>
                                             </div>
@@ -516,6 +523,20 @@ const PendingSellers = () => {
                                                         <p className="text-sm font-bold text-slate-500">No documents were submitted with this application.</p>
                                                     </div>
                                                 )}
+                                            </div>
+
+                                            <div className="rounded-2xl ring-1 ring-slate-200 p-4">
+                                                <h4 className="text-sm font-bold text-slate-900 mb-3">GST Verification</h4>
+                                                <SellerGstPanel
+                                                    sellerId={viewingSeller.id}
+                                                    onUpdated={(gst) => setViewingSeller((prev) => prev ? {
+                                                        ...prev,
+                                                        gstin: gst.gstin,
+                                                        gstStatus: gst.gstStatus,
+                                                        gstVerificationStatus: gst.verification?.status,
+                                                        businessType: gst.businessType,
+                                                    } : prev)}
+                                                />
                                             </div>
 
                                             <div className="bg-amber-50 rounded-xl p-4 border border-amber-100/50">

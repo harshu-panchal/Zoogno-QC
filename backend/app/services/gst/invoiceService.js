@@ -25,6 +25,7 @@ import Seller from "../../models/seller.js";
 import User from "../../models/customer.js";
 import { roundCurrency } from "../../utils/money.js";
 import { orderLineSale } from "../../utils/lineGst.js";
+import { SELLER_TAX_PROFILE_FIELDS, sellerForOrderTax } from "../../utils/sellerGst.js";
 import { escapeRegExp } from "../admin/shared/sellerAdminUtils.js";
 import logger from "../logger.js";
 import {
@@ -291,9 +292,14 @@ export async function issueInvoiceForOrder(
   const existing = await findExisting();
   if (existing) return { invoice: existing, created: false };
 
-  const seller = await Seller.findById(order.seller)
-    .select("name shopName gstin gstStatus stateCode invoicePrefix")
-    .lean();
+  // Verified GST position the order was priced under: an unverified registration is billed as
+  // unregistered (no GSTIN, no GST), and a later change never re-taxes this order.
+  const seller = sellerForOrderTax(
+    await Seller.findById(order.seller)
+      .select(`name shopName invoicePrefix ${SELLER_TAX_PROFILE_FIELDS}`)
+      .lean(),
+    order,
+  );
   if (!seller) return { invoice: null, created: false, skipped: "SELLER_NOT_FOUND" };
 
   const sellerPrefix = await ensureSellerInvoicePrefix(seller);

@@ -34,6 +34,19 @@ import Button from "@shared/components/ui/Button";
 import Modal from "@shared/components/ui/Modal";
 import MapPicker from "../../../shared/components/MapPicker";
 
+// The seller's GST verification state as shown next to the GSTIN.
+const GST_VERIFICATION_DISPLAY = {
+  VERIFIED: { label: "Verified", className: "border-emerald-200 bg-emerald-50 text-emerald-700" },
+  PENDING: { label: "Verification pending", className: "border-amber-200 bg-amber-50 text-amber-700" },
+  REJECTED: { label: "Rejected", className: "border-rose-200 bg-rose-50 text-rose-700" },
+};
+function gstVerificationOf(profile) {
+  if (!profile) return null;
+  const registered = ["REGISTERED", "COMPOSITION"].includes(profile.gstStatus);
+  const status = profile.gstVerification?.status || (registered ? "PENDING" : null);
+  return GST_VERIFICATION_DISPLAY[status] || null;
+}
+
 const SellerProfile = () => {
   const [profile, setProfile] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -139,6 +152,7 @@ const SellerProfile = () => {
         cinNumber: data.cinNumber || "",
         tradeLicenseNumber: data.tradeLicenseNumber || "",
         gstin: data.gstin || "",
+        fssaiNumber: data.fssaiNumber || "",
         documents: data.documents || {},
         bankDetails: data.bankDetails || {
           accountHolderName: "",
@@ -376,7 +390,8 @@ const SellerProfile = () => {
         panNumber: formData.panNumber,
         cinNumber: formData.cinNumber,
         tradeLicenseNumber: formData.tradeLicenseNumber,
-        gstin: formData.gstin,
+        gstin: (formData.gstin || "").trim().toUpperCase(),
+        fssaiNumber: (formData.fssaiNumber || "").trim(),
         category: formData.category,
         description: formData.description,
         locality: formData.locality,
@@ -889,8 +904,16 @@ const SellerProfile = () => {
                 </div>
 
                 <div className="space-y-3">
-                  <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
+                  <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1 flex items-center gap-2">
                     GSTIN
+                    {(() => {
+                      const v = gstVerificationOf(profile);
+                      return v ? (
+                        <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold normal-case tracking-normal ${v.className}`}>
+                          {v.label}
+                        </span>
+                      ) : null;
+                    })()}
                   </label>
                   <div className="relative group">
                     <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-slate-900 transition-colors">
@@ -902,6 +925,38 @@ const SellerProfile = () => {
                       value={formData.gstin}
                       onChange={handleChange}
                       disabled={!isEditing}
+                      maxLength={15}
+                      placeholder="Leave empty if not GST registered"
+                      className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:bg-white focus:border-slate-300 transition-all disabled:opacity-70 uppercase"
+                    />
+                  </div>
+                  {profile?.gstVerification?.status === "REJECTED" && profile.gstVerification.remarks && (
+                    <p className="ml-1 text-[11px] font-semibold text-rose-600">Rejected: {profile.gstVerification.remarks}</p>
+                  )}
+                  {isEditing && (
+                    <p className="ml-1 text-[11px] font-medium text-slate-500">
+                      A changed GSTIN is checked again by our team. Until it is verified, new orders are billed without GST.
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
+                    FSSAI Licence Number
+                  </label>
+                  <div className="relative group">
+                    <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-slate-900 transition-colors">
+                      <FileCheck size={18} />
+                    </div>
+                    <input
+                      type="text"
+                      name="fssaiNumber"
+                      inputMode="numeric"
+                      maxLength={14}
+                      value={formData.fssaiNumber || ""}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, fssaiNumber: e.target.value.replace(/D/g, "").slice(0, 14) }))}
+                      disabled={!isEditing}
+                      placeholder="14 digits (required for food sellers)"
                       className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:bg-white focus:border-slate-300 transition-all disabled:opacity-70"
                     />
                   </div>

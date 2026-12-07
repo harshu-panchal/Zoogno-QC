@@ -792,6 +792,16 @@ export async function generateOrderPaymentBreakdown({
     tcsAmount,
     tcsTaxableValue,
     tcsExclusionReason,
+    // The seller's GST position this order was priced under (verified status, not declared).
+    // Invoices and the GST ledger follow it, so a later change cannot re-tax a placed order.
+    sellerTaxProfile: sellerTaxProfile
+      ? {
+          gstStatus: sellerTaxProfile.gstStatus || null,
+          gstin: sellerTaxProfile.gstin || null,
+          ecoTaxMechanism: sellerTaxProfile.ecoTaxMechanism || null,
+          businessType: sellerTaxProfile.businessType || null,
+        }
+      : null,
     riderPayoutBase: rider.riderPayoutBase,
     riderPayoutDistance: rider.riderPayoutDistance,
     riderPayoutBonus: rider.riderPayoutBonus,
