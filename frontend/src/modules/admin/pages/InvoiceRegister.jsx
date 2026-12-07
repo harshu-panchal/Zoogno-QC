@@ -36,6 +36,21 @@ const DOC_TYPE_STYLE = {
 
 const DOC_TYPE_LABEL = { INVOICE: 'Invoice', CREDIT_NOTE: 'Credit note', DEBIT_NOTE: 'Debit note' };
 
+// Two registers: the sellers' own documents, and Zoogno's documents under its own GSTIN.
+const REGISTERS = [
+    { value: 'SELLER', label: 'Seller invoices' },
+    { value: 'ZOOGNO', label: 'Zoogno documents' },
+];
+
+const ZOOGNO_SERIES = [
+    { value: '', label: 'All series' },
+    { value: 'ZF', label: 'ZF - Restaurant orders (9(5))' },
+    { value: 'ZS', label: 'ZS - Order fees' },
+    { value: 'CR', label: 'CR - Commission, registered sellers' },
+    { value: 'CU', label: 'CU - Commission, unregistered sellers' },
+];
+const SERIES_LABEL = Object.fromEntries(ZOOGNO_SERIES.filter((s) => s.value).map((s) => [s.value, s.label]));
+
 // India FY runs 1 April - 31 March. Offer the current and previous two.
 const fyOptions = () => {
     const now = new Date();
@@ -70,6 +85,9 @@ const Pill = ({ className, children }) => (
 const InvoiceRegister = () => {
     const { showToast } = useToast();
 
+    const [register, setRegister] = useState('SELLER');
+    const [series, setSeries] = useState('');
+    const zoogno = register === 'ZOOGNO';
     const [search, setSearch] = useState('');
     const [docType, setDocType] = useState('');
     const [status, setStatus] = useState('');
@@ -93,15 +111,17 @@ const InvoiceRegister = () => {
             ...(financialYear && { financialYear }),
             ...(startDate && { startDate }),
             ...(endDate && { endDate }),
+            ...(zoogno && series && { series }),
         }),
-        [search, docType, status, financialYear, startDate, endDate],
+        [search, docType, status, financialYear, startDate, endDate, zoogno, series],
     );
 
     const load = useCallback(async () => {
         const mine = ++seq.current;
         setLoading(true);
         try {
-            const res = await adminFinanceApi.getInvoices({ ...buildParams(), page, limit: pageSize });
+            const fetchPage = zoogno ? adminFinanceApi.getZoognoDocuments : adminFinanceApi.getInvoices;
+            const res = await fetchPage({ ...buildParams(), page, limit: pageSize });
             if (mine !== seq.current) return; // a newer request superseded this one
             const result = res?.data?.result || {};
             setData({
@@ -115,7 +135,7 @@ const InvoiceRegister = () => {
         } finally {
             if (mine === seq.current) setLoading(false);
         }
-    }, [buildParams, page, pageSize, showToast]);
+    }, [buildParams, page, pageSize, showToast, zoogno]);
 
     // Debounce typing; filter/page changes ride the same timer (cheap, and avoids request bursts).
     useEffect(() => {
@@ -126,7 +146,14 @@ const InvoiceRegister = () => {
     // Any filter change returns to page 1.
     useEffect(() => {
         setPage(1);
-    }, [search, docType, status, financialYear, startDate, endDate, pageSize]);
+    }, [search, docType, status, financialYear, startDate, endDate, pageSize, register, series]);
+
+    const switchRegister = (value) => {
+        setRegister(value);
+        setSeries('');
+        setSelected(null);
+        setData({ items: [], total: 0, totalPages: 1 });
+    };
 
     const handleDownload = async () => {
         setDownloading(true);
@@ -164,9 +191,13 @@ const InvoiceRegister = () => {
     };
 
     const clearFilters = () => {
-        setSearch(''); setDocType(''); setStatus(''); setFinancialYear(''); setStartDate(''); setEndDate('');
+        setSearch(''); setDocType(''); setStatus(''); setFinancialYear(''); setStartDate(''); setEndDate(''); setSeries('');
     };
-    const hasFilters = search || docType || status || financialYear || startDate || endDate;
+    const hasFilters = search || docType || status || financialYear || startDate || endDate || series;
+
+    const headers = zoogno
+        ? ['Document No', 'Series', 'Type', 'Billed to', 'Order', 'Issued', 'Total', 'Status']
+        : ['Zoogno Ref No', 'Seller Invoice No', 'Type', 'Seller', 'Order', 'Issued', 'Total', 'Status'];
 
     return (
         <div className="ds-section-spacing pb-12">
@@ -177,9 +208,24 @@ const InvoiceRegister = () => {
                         <span className="p-2 bg-violet-100 rounded-xl"><ReceiptText className="h-5 w-5 text-violet-600" /></span>
                     </h1>
                     <p className="ds-description mt-1">
-                        Every seller's tax invoices, credit notes and debit notes - each with its Zoogno reference
-                        number and the seller's own statutory number.
+                        {zoogno
+                            ? "Zoogno's own invoices and credit notes under its GSTIN: restaurant orders (ZF), order fees (ZS) and commission to sellers (CR / CU)."
+                            : "Every seller's tax invoices, credit notes and debit notes - each with its Zoogno reference number and the seller's own statutory number."}
                     </p>
+                    <div className="mt-3 inline-flex rounded-xl bg-slate-100 p-1">
+                        {REGISTERS.map((r) => (
+                            <button
+                                key={r.value}
+                                onClick={() => switchRegister(r.value)}
+                                className={cn(
+                                    'rounded-lg px-4 py-1.5 text-xs font-bold',
+                                    register === r.value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
+                                )}
+                            >
+                                {r.label}
+                            </button>
+                        ))}
+                    </div>
                 </div>
                 <div className="flex items-center gap-2">
                     <button
@@ -188,14 +234,16 @@ const InvoiceRegister = () => {
                     >
                         <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /> Refresh
                     </button>
-                    <button
-                        onClick={handleDownload}
-                        disabled={downloading}
-                        className="bg-[#116A29] hover:bg-[#0e5621] disabled:opacity-60 text-white rounded-lg font-bold uppercase shadow-md flex items-center gap-2 px-5 py-2.5 text-sm"
-                    >
-                        <Download className={cn('h-4 w-4', downloading && 'animate-bounce')} />
-                        {downloading ? 'Preparing…' : 'Export CSV'}
-                    </button>
+                    {!zoogno && (
+                        <button
+                            onClick={handleDownload}
+                            disabled={downloading}
+                            className="bg-[#116A29] hover:bg-[#0e5621] disabled:opacity-60 text-white rounded-lg font-bold uppercase shadow-md flex items-center gap-2 px-5 py-2.5 text-sm"
+                        >
+                            <Download className={cn('h-4 w-4', downloading && 'animate-bounce')} />
+                            {downloading ? 'Preparing…' : 'Export CSV'}
+                        </button>
+                    )}
                 </div>
             </div>
 
@@ -207,11 +255,16 @@ const InvoiceRegister = () => {
                             type="text"
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Search Zoogno Ref No, Seller Invoice No, Order ID or Seller…"
+                            placeholder={zoogno ? 'Search Document No, Order ID, Seller or Customer…' : 'Search Zoogno Ref No, Seller Invoice No, Order ID or Seller…'}
                             className="w-full pl-11 pr-4 py-3 bg-slate-50 border-none rounded-2xl text-xs font-semibold outline-none focus:ring-2 focus:ring-violet-500/20"
                         />
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                        {zoogno && (
+                            <select value={series} onChange={(e) => setSeries(e.target.value)} className="rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 outline-none">
+                                {ZOOGNO_SERIES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            </select>
+                        )}
                         <select value={docType} onChange={(e) => setDocType(e.target.value)} className="rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 outline-none">
                             {DOC_TYPES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select>
@@ -238,7 +291,7 @@ const InvoiceRegister = () => {
                     <table className="w-full text-left">
                         <thead>
                             <tr className="bg-slate-50/50">
-                                {['Zoogno Ref No', 'Seller Invoice No', 'Type', 'Seller', 'Order', 'Issued', 'Total', 'Status'].map((h) => (
+                                {headers.map((h) => (
                                     <th key={h} className={cn('px-4 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest', h === 'Total' && 'text-right')}>{h}</th>
                                 ))}
                             </tr>
@@ -251,24 +304,51 @@ const InvoiceRegister = () => {
                                     <td colSpan="8" className="px-4 py-16 text-center">
                                         <p className="text-sm font-black text-slate-300 uppercase">No documents found</p>
                                         <p className="text-xs font-semibold text-slate-300 mt-1">
-                                            Invoices are issued when the delivery partner picks the order up.
+                                            {zoogno
+                                                ? 'Zoogno documents are issued only for orders priced with GST added at checkout.'
+                                                : 'Invoices are issued when the delivery partner picks the order up.'}
                                         </p>
                                     </td>
                                 </tr>
                             ) : (
                                 data.items.map((d) => (
                                     <tr key={d._id} onClick={() => setSelected(d)} className="hover:bg-slate-50/50 cursor-pointer">
-                                        <td className="px-4 py-4 font-mono text-xs font-bold text-teal-700 whitespace-nowrap">{d.zoognoRefNo}</td>
-                                        <td className="px-4 py-4 font-mono text-xs font-bold text-slate-900 whitespace-nowrap">
-                                            {d.sellerDocNo}
-                                            {d.originalSellerDocNo && (
-                                                <div className="text-[10px] font-semibold text-slate-400">against {d.originalSellerDocNo}</div>
-                                            )}
-                                        </td>
+                                        {zoogno ? (
+                                            <>
+                                                <td className="px-4 py-4 font-mono text-xs font-bold text-slate-900 whitespace-nowrap">
+                                                    {d.documentNo}
+                                                    {d.originalDocumentNo && (
+                                                        <div className="text-[10px] font-semibold text-slate-400">against {d.originalDocumentNo}</div>
+                                                    )}
+                                                </td>
+                                                <td className="px-4 py-4 font-mono text-xs font-bold text-teal-700" title={SERIES_LABEL[d.series]}>{d.series}</td>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <td className="px-4 py-4 font-mono text-xs font-bold text-teal-700 whitespace-nowrap">{d.zoognoRefNo}</td>
+                                                <td className="px-4 py-4 font-mono text-xs font-bold text-slate-900 whitespace-nowrap">
+                                                    {d.sellerDocNo}
+                                                    {d.originalSellerDocNo && (
+                                                        <div className="text-[10px] font-semibold text-slate-400">against {d.originalSellerDocNo}</div>
+                                                    )}
+                                                </td>
+                                            </>
+                                        )}
                                         <td className="px-4 py-4"><Pill className={DOC_TYPE_STYLE[d.docType]}>{DOC_TYPE_LABEL[d.docType] || d.docType}</Pill></td>
                                         <td className="px-4 py-4">
-                                            <div className="text-xs font-black text-slate-700">{d.sellerName || '—'}</div>
-                                            <div className="text-[10px] font-mono text-slate-400">{d.sellerGstin || 'UNREGISTERED'}</div>
+                                            {zoogno ? (
+                                                <>
+                                                    <div className="text-xs font-black text-slate-700">{d.recipientName || '—'}</div>
+                                                    <div className="text-[10px] font-mono text-slate-400">
+                                                        {d.recipientType === 'SELLER' ? d.recipientGstin || 'UNREGISTERED' : 'Customer'}
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <div className="text-xs font-black text-slate-700">{d.sellerName || '—'}</div>
+                                                    <div className="text-[10px] font-mono text-slate-400">{d.sellerGstin || 'UNREGISTERED'}</div>
+                                                </>
+                                            )}
                                         </td>
                                         <td className="px-4 py-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">{d.orderRefId}</td>
                                         <td className="px-4 py-4 text-xs font-semibold text-slate-600 whitespace-nowrap">{fmtDate(d.issuedAt)}</td>
@@ -305,17 +385,22 @@ const InvoiceRegister = () => {
                             <div>
                                 <Pill className={DOC_TYPE_STYLE[selected.docType]}>{DOC_TYPE_LABEL[selected.docType] || selected.docType}</Pill>
                                 <h2 className="mt-2 text-lg font-black text-slate-900">
-                                    {selected.documentKind === 'BILL_OF_SUPPLY' ? 'Bill of Supply' : 'Tax document'}
+                                    {selected.series
+                                        ? SERIES_LABEL[selected.series] || selected.series
+                                        : selected.documentKind === 'BILL_OF_SUPPLY' ? 'Bill of Supply' : 'Tax document'}
                                 </h2>
                             </div>
                             <button onClick={() => setSelected(null)} className="rounded-lg p-2 hover:bg-slate-100"><X className="h-5 w-5" /></button>
                         </div>
 
                         <div className="mt-5 space-y-3">
-                            {[
-                                ['Zoogno Ref No', selected.zoognoRefNo, 'text-teal-700'],
-                                ['Seller Document No', selected.sellerDocNo, 'text-slate-900'],
-                            ].map(([label, value, color]) => (
+                            {(selected.series
+                                ? [['Document No', selected.documentNo, 'text-slate-900']]
+                                : [
+                                      ['Zoogno Ref No', selected.zoognoRefNo, 'text-teal-700'],
+                                      ['Seller Document No', selected.sellerDocNo, 'text-slate-900'],
+                                  ]
+                            ).map(([label, value, color]) => (
                                 <div key={label} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3">
                                     <div>
                                         <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p>
@@ -334,17 +419,24 @@ const InvoiceRegister = () => {
                             </div>
                         )}
 
-                        {selected.originalSellerDocNo && (
+                        {(selected.originalSellerDocNo || selected.originalDocumentNo) && (
                             <div className="mt-4 rounded-xl bg-amber-50 p-4 text-xs text-amber-900">
                                 <p className="font-black uppercase tracking-wide">Raised against invoice</p>
-                                <p className="mt-1 font-mono">{selected.originalSellerDocNo}</p>
-                                <p className="font-mono text-amber-700">{selected.originalZoognoRefNo}</p>
+                                <p className="mt-1 font-mono">{selected.originalSellerDocNo || selected.originalDocumentNo}</p>
+                                {selected.originalZoognoRefNo && <p className="font-mono text-amber-700">{selected.originalZoognoRefNo}</p>}
                                 {selected.reason && <p className="mt-1">Reason: {selected.reason}</p>}
                             </div>
                         )}
 
                         <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
                             {[
+                                ...(selected.series
+                                    ? [
+                                          ['Supplier', `${selected.supplierLegalName || 'Zoogno'} · ${selected.supplierGstin || '—'}`],
+                                          ['Billed to', `${selected.recipientName || '—'}${selected.recipientGstin ? ` · ${selected.recipientGstin}` : ''}`],
+                                          ['Supply type', selected.supplyType || '—'],
+                                      ]
+                                    : []),
                                 ['Seller', selected.sellerName],
                                 ['Seller GSTIN', selected.sellerGstin || 'UNREGISTERED'],
                                 ['Order', selected.orderRefId],
@@ -379,7 +471,8 @@ const InvoiceRegister = () => {
                                 {(selected.lines || []).map((l, i) => (
                                     <tr key={i} className="border-b border-slate-50">
                                         <td className="py-2 font-semibold text-slate-700">
-                                            {l.productName}
+                                            {l.productName || l.description}
+                                            {l.hsnSac && selected.series && <span className="ml-1 font-mono text-[10px] text-slate-400">{l.hsnSac}</span>}
                                             {selected.documentKind !== 'BILL_OF_SUPPLY' && <span className="ml-1 text-slate-400">@{l.gstRate}%</span>}
                                         </td>
                                         <td className="py-2 text-right">{l.quantity}</td>

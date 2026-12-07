@@ -30,6 +30,7 @@ import { useSellerEarnings } from "../context/SellerEarningsContext";
 import Pagination from "@shared/components/ui/Pagination";
 import { sellerApi } from "../services/sellerApi";
 import MyInvoicesTable from "../components/MyInvoicesTable";
+import CommissionInvoicesTable from "../components/CommissionInvoicesTable";
 
 const GST_CURRENT_FY = (() => {
   const now = new Date();
@@ -449,6 +450,11 @@ const Transactions = () => {
       {/* This seller's own dual-numbered invoices (server-scoped to the logged-in seller) */}
       <BlurFade delay={0.38}>
         <MyInvoicesTable />
+      </BlurFade>
+
+      {/* Zoogno's commission invoices to this seller (CR / CU) */}
+      <BlurFade delay={0.39}>
+        <CommissionInvoicesTable />
       </BlurFade>
 
       <BlurFade delay={0.4}>

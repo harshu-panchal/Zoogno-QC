@@ -25,7 +25,7 @@
  * 00:30 IST on 1 April must land in the NEW financial year even on a UTC server.
  */
 
-import { INVOICE_DOC_TYPE } from "../../constants/finance.js";
+import { ALL_ZOOGNO_SERIES, INVOICE_DOC_TYPE } from "../../constants/finance.js";
 
 /** Rule 46(b) / Rule 53 hard limit for the statutory serial number. */
 export const SELLER_DOC_MAX_LENGTH = 16;
@@ -127,6 +127,35 @@ export function formatSellerDocNo({ docType, prefix, financialYear, seq }) {
   return assertValidSellerDocNo(no);
 }
 
+// ── Zoogno's own statutory series (ZF / ZS / CR / CU) ──────────────────────
+// Invoice: ZF/26-27/000001 (15 chars). Credit note: ZF/26-27/CN00001 (16 chars).
+// Each series has its own invoice and credit-note sequences, per financial year.
+const ZOOGNO_SERIES_SHAPE = {
+  [INVOICE_DOC_TYPE.INVOICE]: { marker: "", width: 6 },
+  [INVOICE_DOC_TYPE.CREDIT_NOTE]: { marker: "CN", width: 5 },
+  [INVOICE_DOC_TYPE.DEBIT_NOTE]: { marker: "DN", width: 5 },
+};
+
+function assertZoognoSeries(series) {
+  if (!ALL_ZOOGNO_SERIES.includes(series)) throw new Error(`Unknown Zoogno series: ${series}`);
+}
+
+export function formatZoognoDocNo({ series, docType, financialYear, seq }) {
+  assertZoognoSeries(series);
+  assertDocType(docType);
+  assertPositiveInt(seq);
+  const { marker, width } = ZOOGNO_SERIES_SHAPE[docType];
+  const no = `${series}/${shortFinancialYear(financialYear)}/${marker}${pad(seq, width)}`;
+  return assertValidSellerDocNo(no); // same Rule 46(b) limits as a seller's number
+}
+
+/** One counter per (series, docType, FY). */
+export function zoognoDocCounterId(series, docType, financialYear) {
+  assertZoognoSeries(series);
+  assertDocType(docType);
+  return `ZOOGNO_DOC:${series}:${docType}:${financialYear}`;
+}
+
 // ── Counter ids (the Counter collection is keyed by string _id) ──────────────
 
 /** One platform-wide counter per (docType, FY): Zoogno refs never collide across sellers. */
@@ -151,6 +180,11 @@ const PREFIX_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
  * claims the first one not already taken; the prefix is then immutable for that seller.
  * Always returns at least one candidate.
  */
+// Zoogno's own series prefixes: never handed to a new seller, so a number never looks like both.
+// (Sellers that already hold one keep it - prefixes are immutable - and the two registers are
+// separate collections, so their numbers still cannot clash in the database.)
+const RESERVED_PREFIXES = new Set([...ALL_ZOOGNO_SERIES, "ZOO"]);
+
 export function sellerPrefixCandidates(name) {
   const cleaned = String(name || "")
     .toUpperCase()
@@ -162,7 +196,7 @@ export function sellerPrefixCandidates(name) {
   const out = [];
   const add = (c) => {
     const v = String(c || "").slice(0, 3);
-    if (/^[A-Z0-9]{1,3}$/.test(v) && !out.includes(v)) out.push(v);
+    if (/^[A-Z0-9]{1,3}$/.test(v) && !RESERVED_PREFIXES.has(v) && !out.includes(v)) out.push(v);
   };
 
   if (words.length >= 3) add(words.slice(0, 3).map((w) => w[0]).join("")); // "Dine in Dime" -> DID

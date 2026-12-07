@@ -231,6 +231,33 @@ export const INVOICE_SERIES = {
   DEBIT_NOTE: "ZG_DN",
 };
 
+// --- Zoogno's own statutory documents (models/zoognoDocument.js), issued under Zoogno's GSTIN ---
+// Series approved by the client on 2026-12-07; they start with the GST-on-top cut-over.
+//   ZF  restaurant order: one combined invoice - food (Section 9(5)) + Zoogno's fees
+//   ZS  goods order: Zoogno's fees (the seller invoices the goods in its own series)
+//   CR  commission to a GST-registered seller (B2B, with the seller's GSTIN)
+//   CU  commission to an unregistered seller (B2C)
+export const ZOOGNO_SERIES = {
+  RESTAURANT_ORDER: "ZF",
+  ORDER_FEES: "ZS",
+  COMMISSION_REGISTERED: "CR",
+  COMMISSION_UNREGISTERED: "CU",
+};
+export const ALL_ZOOGNO_SERIES = Object.values(ZOOGNO_SERIES);
+// Who the document is addressed to.
+export const ZOOGNO_RECIPIENT = { CUSTOMER: "CUSTOMER", SELLER: "SELLER" };
+// What a document line is for.
+export const ZOOGNO_LINE_KIND = {
+  FOOD: "FOOD",
+  PACKAGING: "PACKAGING",
+  DELIVERY_FEE: "DELIVERY_FEE",
+  SURGE_CHARGE: "SURGE_CHARGE",
+  HANDLING_FEE: "HANDLING_FEE",
+  PLATFORM_FEE: "PLATFORM_FEE",
+  COMMISSION: "COMMISSION",
+};
+export const ALL_ZOOGNO_LINE_KINDS = Object.values(ZOOGNO_LINE_KIND);
+
 // --- Dual invoice numbering (seller tax invoices) ---
 // Every document issued on behalf of a seller carries TWO numbers:
 //   zoognoRefNo  - platform-wide unique + sequential (Zoogno's own tracking reference)

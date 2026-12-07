@@ -6,6 +6,7 @@ import Delivery from "../models/delivery.js";
 import handleResponse from "../utils/helper.js";
 import getPagination from "../utils/pagination.js";
 import { listInvoices, getInvoiceById } from "../services/gst/invoiceService.js";
+import { listZoognoDocuments, getZoognoDocumentById } from "../services/gst/zoognoInvoiceService.js";
 import { getAdminFinanceSummary } from "../services/finance/walletService.js";
 import { getLedgerEntries } from "../services/finance/ledgerService.js";
 import { bulkProcessPayouts } from "../services/finance/payoutService.js";
@@ -457,6 +458,36 @@ export const listAdminInvoicesController = async (req, res) => {
       pagination,
     );
     return handleResponse(res, 200, "Invoices fetched", result);
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
+/**
+ * GET /finance/zoogno-documents - Zoogno's OWN documents under its GSTIN: ZF (restaurant order,
+ * Section 9(5)), ZS (order fees), CR / CU (commission to registered / unregistered sellers),
+ * with their credit notes. Filters: series (comma list), sellerId, docType, status,
+ * financialYear, startDate, endDate, search, page, limit.
+ */
+export const listZoognoDocumentsController = async (req, res) => {
+  try {
+    const { series, sellerId, search, docType, status, financialYear, startDate, endDate } = req.query || {};
+    const pagination = getPagination(req, { defaultLimit: 25, maxLimit: 100 });
+    const result = await listZoognoDocuments(
+      { series, sellerId, search, docType, status, financialYear, startDate, endDate },
+      pagination,
+    );
+    return handleResponse(res, 200, "Zoogno documents fetched", result);
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
+export const getZoognoDocumentController = async (req, res) => {
+  try {
+    const document = await getZoognoDocumentById(req.params.documentId);
+    if (!document) return handleResponse(res, 404, "Document not found");
+    return handleResponse(res, 200, "Document fetched", document);
   } catch (error) {
     return handleResponse(res, 500, error.message);
   }

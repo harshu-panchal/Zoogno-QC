@@ -70,6 +70,8 @@ import {
     deleteGstExportTemplateController,
     listAdminInvoicesController,
     getAdminInvoiceController,
+    listZoognoDocumentsController,
+    getZoognoDocumentController,
 } from "../controller/adminFinanceController.js";
 import qrBagsAdminRoutes from "./qrBagsAdminRoutes.js";
 import basketsAdminRoutes from "./basketsAdminRoutes.js";
@@ -330,6 +332,9 @@ router.get("/finance/gst/transactions", verifyToken, allowRoles("admin"), listGs
 // ?search=<either number|order id|seller>&sellerId&docType&status&financialYear&startDate&endDate&page&limit
 router.get("/finance/invoices", verifyToken, allowRoles("admin"), listAdminInvoicesController);
 router.get("/finance/invoices/:invoiceId", verifyToken, allowRoles("admin"), getAdminInvoiceController);
+// Zoogno's own documents (ZF / ZS / CR / CU) - a separate register from the sellers' invoices.
+router.get("/finance/zoogno-documents", verifyToken, allowRoles("admin"), listZoognoDocumentsController);
+router.get("/finance/zoogno-documents/:documentId", verifyToken, allowRoles("admin"), getZoognoDocumentController);
 
 // GST CSV / JSON Downloads + CA Package
 // ?reportType=seller_sales|documents_issued|service_invoice|commission|settlement|reconciliation|ca_package

@@ -55,6 +55,8 @@ export const sellerApi = {
     // This seller's OWN issued tax invoices / credit notes / debit notes, each with both numbers.
     // The seller is identified by the auth token server-side; no seller id is ever sent.
     getInvoices: (params) => axiosInstance.get('/seller/invoices', { params }),
+    // Zoogno's commission invoices to this seller (CR / CU series). Same token-only scoping.
+    getCommissionInvoices: (params) => axiosInstance.get('/seller/commission-invoices', { params }),
     getZones: (params = {}) => axiosInstance.get('/seller/zones', { params }),
     uploadMedia: (formData) => axiosInstance.post('/media/upload', formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
 

@@ -44,11 +44,42 @@ import {
   TAX_DOCUMENT_KIND,
   SELLER_GST_STATUS,
   COMMISSION_GST_RATE_PERCENT,
+  ECO_TAX_MECHANISM,
+  ZOOGNO_LINE_KIND,
+  ZOOGNO_SERIES,
 } from "../../constants/finance.js";
 import { orderLineSale, isSellerSupplyTaxable } from "../../utils/lineGst.js";
 import { feeAmountIncludingGst, isGstOnTop } from "../../utils/gstOnTop.js";
 import { SELLER_TAX_PROFILE_FIELDS, sellerForOrderTax } from "../../utils/sellerGst.js";
 import { issueInvoiceForOrder, issueCreditNoteForOrder } from "./invoiceService.js";
+import {
+  issueCommissionDocument,
+  issueZoognoCreditNoteForReturn,
+  issueZoognoCustomerDocument,
+} from "./zoognoInvoiceService.js";
+
+/**
+ * Tax fields for a ledger row taken from a line of an issued Zoogno document: the rates from
+ * the usual breakdown, the amounts exactly as printed on the document (no re-derivation).
+ */
+function taxFromDocumentLine(line, { supplierStateCode, posCode, customerGstin }) {
+  const base = computeTaxBreakdown({
+    supplierStateCode,
+    posCode,
+    taxableValue: line.taxableValue,
+    gstRate: line.gstRate,
+    customerGstin,
+  });
+  return {
+    ...base,
+    taxableValue: roundCurrency(line.taxableValue || 0),
+    cgstAmount: roundCurrency(line.cgstAmount || 0),
+    sgstAmount: roundCurrency(line.sgstAmount || 0),
+    igstAmount: roundCurrency(line.igstAmount || 0),
+    gstAmount: roundCurrency(line.gstAmount || 0),
+    invoiceTotal: roundCurrency(line.lineTotal || 0),
+  };
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Main Entry Point — called from settleDeliveredOrder
@@ -104,8 +135,23 @@ export async function createGstTransactionsForOrder(order, { session, payoutRef 
       console.error("[GstTransactionService] Invoice backstop failed:", invoiceErr.message, { orderId: String(order._id) });
     }
 
+    // GST-on-top orders: Zoogno's own customer document (ZF / ZS), normally issued at dispatch
+    // with the seller's invoice; this returns it, or raises it late as a backstop.
+    let zoognoCustomerDoc = null;
+    if (isGstOnTop(order.paymentBreakdown)) {
+      try {
+        const issued = await issueZoognoCustomerDocument(order, {
+          trigger: INVOICE_ISSUE_TRIGGER.DELIVERY_BACKSTOP,
+        });
+        zoognoCustomerDoc = issued.document;
+      } catch (docErr) {
+        console.error("[GstTransactionService] Zoogno document backstop failed:", docErr.message, { orderId: String(order._id) });
+      }
+    }
+
     const ctx = buildContext({ order, seller, customer, gstConfig, financialYear, taxPeriod, deliveredAt, payoutRef });
     ctx.invoice = invoice;
+    ctx.zoognoCustomerDoc = zoognoCustomerDoc;
 
     const docs = [];
 
@@ -207,9 +253,21 @@ async function buildSellerProductSaleDocs(ctx) {
   // would report in February against a January-dated invoice and fail to reconcile with the
   // seller's GSTR-1. Falls back to delivery date only if no invoice exists.
   const invoice = ctx.invoice || null;
-  const saleFinancialYear = invoice?.financialYear || financialYear;
-  const saleTaxPeriod = invoice ? computeTaxPeriod(invoice.issuedAt) : taxPeriod;
-  const saleTaxPeriodDate = invoice?.issuedAt || ctx.taxPeriodDate;
+  // Restaurant order with GST on top: the supply is invoiced by ZOOGNO on its ZF invoice
+  // (Section 9(5)), so the rows follow that document instead of a seller invoice.
+  const zf = ctx.zoognoCustomerDoc?.series === ZOOGNO_SERIES.RESTAURANT_ORDER ? ctx.zoognoCustomerDoc : null;
+  const document = invoice || zf;
+  const saleFinancialYear = document?.financialYear || financialYear;
+  const saleTaxPeriod = document ? computeTaxPeriod(document.issuedAt) : taxPeriod;
+  const saleTaxPeriodDate = document?.issuedAt || ctx.taxPeriodDate;
+  const zfFields = zf
+    ? {
+        section: ECO_TAX_MECHANISM.SECTION_9_5,
+        zoognoInvoiceNo: zf.documentNo,
+        zoognoInvoiceDate: zf.issuedAt,
+        zoognoInvoiceSeries: zf.series,
+      }
+    : {};
 
   const docs = [];
   for (let i = 0; i < items.length; i++) {
@@ -227,13 +285,22 @@ async function buildSellerProductSaleDocs(ctx) {
     });
     const gstRate = taxable ? sale.gstRate : 0;
 
-    const taxBreak = computeInclusiveTaxBreakdown({
-      supplierStateCode: ctx.sellerStateCode,
-      posCode: ctx.posCode,
-      grossValue: sale.netValue,
-      gstRate,
-      customerGstin: ctx.customerGstin,
-    });
+    // On a ZF order the GST is Zoogno's (9(5)) whatever the restaurant's registration, and the
+    // row carries the amounts printed on the ZF invoice.
+    const zfLine = zf?.lines?.find((l) => l.kind === ZOOGNO_LINE_KIND.FOOD && l.lineItemIndex === i);
+    const taxBreak = zfLine
+      ? taxFromDocumentLine(zfLine, {
+          supplierStateCode: ctx.sellerStateCode,
+          posCode: ctx.posCode,
+          customerGstin: ctx.customerGstin,
+        })
+      : computeInclusiveTaxBreakdown({
+          supplierStateCode: ctx.sellerStateCode,
+          posCode: ctx.posCode,
+          grossValue: sale.netValue,
+          gstRate,
+          customerGstin: ctx.customerGstin,
+        });
 
     // TCS is what was actually withheld when the order was priced (utils/sellerTcs.js). Orders
     // priced before that existed had nothing withheld, so they record none.
@@ -315,6 +382,67 @@ async function buildSellerProductSaleDocs(ctx) {
       settlementStatus: "PENDING",
 
       generatedBy: "SYSTEM",
+      ...zfFields,
+    });
+  }
+
+  // The restaurant's packaging charge is part of the same 9(5) supply, at the same rate.
+  const packagingLine = zf?.lines?.find((l) => l.kind === ZOOGNO_LINE_KIND.PACKAGING);
+  if (packagingLine) {
+    const gstTxnId = await nextGstTxnId(saleFinancialYear);
+    const taxBreak = taxFromDocumentLine(packagingLine, {
+      supplierStateCode: ctx.sellerStateCode,
+      posCode: ctx.posCode,
+      customerGstin: ctx.customerGstin,
+    });
+    docs.push({
+      gstTxnId,
+      txnType: GST_TXN_TYPE.SELLER_PRODUCT_SALE,
+      status: "ACTIVE",
+      orderId: order._id,
+      orderRefId: order.orderId,
+      lineItemIndex: -1, // not an order item
+      financialYear: saleFinancialYear,
+      taxPeriod: saleTaxPeriod,
+      taxPeriodDate: saleTaxPeriodDate,
+      sellerId: order.seller,
+      sellerName: ctx.seller?.shopName || ctx.seller?.name || "",
+      sellerGstin: ctx.sellerGstin,
+      sellerGstStatus: ctx.sellerGstStatus,
+      sellerStateCode: ctx.sellerStateCode,
+      sellerState: ctx.sellerState,
+      sellerEcoTaxMechanism: ctx.sellerEcoMechanism,
+      customerId: order.customer,
+      customerName: ctx.customer?.name || "",
+      customerGstin: ctx.customerGstin,
+      customerType: "B2C",
+      customerState: ctx.deliveryState,
+      supplyType: "B2C",
+      placeOfSupply: ctx.deliveryState,
+      placeOfSupplyCode: ctx.posCode,
+      isInterState: taxBreak.isInterState,
+      isUnionTerritory: taxBreak.isUnionTerritory,
+      supplierInvoiceNo: null,
+      supplierInvoiceDate: zf.issuedAt,
+      productName: "Packaging charges",
+      hsnSac: packagingLine.hsnSac || "",
+      quantity: 1,
+      unit: "NOS",
+      grossValue: packagingLine.lineTotal,
+      discountAmount: 0,
+      ...taxBreak,
+      cessRate: 0,
+      cessAmount: 0,
+      tcsApplicable: false,
+      tcsRate: 0,
+      tcsAmount: 0,
+      tcsTaxableValue: 0,
+      settlementId: ctx.settlementId,
+      payoutId: ctx.payoutRef?._id,
+      settlementDate: ctx.deliveredAt,
+      settlementStatus: "PENDING",
+      generatedBy: "SYSTEM",
+      ...zfFields,
     });
   }
   return docs;
@@ -325,12 +453,22 @@ async function buildSellerProductSaleDocs(ctx) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function buildZoognoServiceDocs(ctx) {
-  const { breakdown, gstConfig, financialYear, taxPeriod } = ctx;
+  const { breakdown, gstConfig } = ctx;
   const docs = [];
 
+  // GST-on-top orders: the fees are on Zoogno's ZF / ZS document, issued at dispatch, so the rows
+  // carry its number, date and exact amounts. Older orders keep the delivery-time ZG_INV number.
+  const zoognoDoc = ctx.zoognoCustomerDoc || null;
+  const financialYear = zoognoDoc?.financialYear || ctx.financialYear;
+  const taxPeriod = zoognoDoc ? computeTaxPeriod(zoognoDoc.issuedAt) : ctx.taxPeriod;
+  const taxPeriodDate = zoognoDoc?.issuedAt || ctx.taxPeriodDate;
+
   // Zoogno invoice number — shared across platform + delivery on same order
-  const zoognoInvoiceNo = await nextInvoiceNumber(INVOICE_SERIES.ZOOGNO_SERVICE, financialYear);
-  const zoognoInvoiceDate = ctx.deliveredAt;
+  const zoognoInvoiceNo = zoognoDoc
+    ? zoognoDoc.documentNo
+    : await nextInvoiceNumber(INVOICE_SERIES.ZOOGNO_SERVICE, financialYear);
+  const zoognoInvoiceDate = zoognoDoc?.issuedAt || ctx.deliveredAt;
+  const zoognoInvoiceSeries = zoognoDoc?.series || INVOICE_SERIES.ZOOGNO_SERVICE;
 
   const serviceLines = [];
   // Each amount below has its GST backed out. On GST-on-top orders that is the fee PLUS the GST
@@ -343,6 +481,7 @@ async function buildZoognoServiceDocs(ctx) {
   if (platformFee > 0) {
     serviceLines.push({
       serviceType: GST_SERVICE_TYPE.PLATFORM_FEE,
+      kind: ZOOGNO_LINE_KIND.PLATFORM_FEE,
       sacCode: gstConfig.platformFeeSac,
       sacDescription: gstConfig.platformFeeDescription,
       amount: platformFee,
@@ -355,6 +494,7 @@ async function buildZoognoServiceDocs(ctx) {
   if (deliveryFee > 0) {
     serviceLines.push({
       serviceType: GST_SERVICE_TYPE.DELIVERY_FEE,
+      kind: ZOOGNO_LINE_KIND.DELIVERY_FEE,
       sacCode: gstConfig.deliveryFeeSac,
       sacDescription: gstConfig.deliveryFeeDescription,
       amount: deliveryFee,
@@ -365,6 +505,7 @@ async function buildZoognoServiceDocs(ctx) {
   if (surgeCharge > 0) {
     serviceLines.push({
       serviceType: GST_SERVICE_TYPE.DELIVERY_FEE,
+      kind: ZOOGNO_LINE_KIND.SURGE_CHARGE,
       sacCode: gstConfig.deliveryFeeSac,
       sacDescription: `${gstConfig.deliveryFeeDescription} (surge)`,
       amount: surgeCharge,
@@ -380,6 +521,7 @@ async function buildZoognoServiceDocs(ctx) {
   if (handlingFee > 0) {
     serviceLines.push({
       serviceType: GST_SERVICE_TYPE.HANDLING_FEE,
+      kind: ZOOGNO_LINE_KIND.HANDLING_FEE,
       sacCode: gstConfig.handlingFeeSac,
       sacDescription: gstConfig.handlingFeeDescription,
       amount: handlingFee,
@@ -391,13 +533,20 @@ async function buildZoognoServiceDocs(ctx) {
     const gstTxnId = await nextGstTxnId(financialYear);
 
     // Zoogno is the supplier for service invoices
-    const taxBreak = computeInclusiveTaxBreakdown({
-      supplierStateCode: ctx.zoognoStateCode,
-      posCode: ctx.posCode,
-      grossValue: line.amount,
-      gstRate: line.gstRate,
-      customerGstin: ctx.customerGstin,
-    });
+    const docLine = zoognoDoc?.lines?.find((l) => l.kind === line.kind);
+    const taxBreak = docLine
+      ? taxFromDocumentLine(docLine, {
+          supplierStateCode: ctx.zoognoStateCode,
+          posCode: ctx.posCode,
+          customerGstin: ctx.customerGstin,
+        })
+      : computeInclusiveTaxBreakdown({
+          supplierStateCode: ctx.zoognoStateCode,
+          posCode: ctx.posCode,
+          grossValue: line.amount,
+          gstRate: line.gstRate,
+          customerGstin: ctx.customerGstin,
+        });
 
     docs.push({
       gstTxnId,
@@ -408,7 +557,7 @@ async function buildZoognoServiceDocs(ctx) {
 
       financialYear,
       taxPeriod,
-      taxPeriodDate: ctx.taxPeriodDate,
+      taxPeriodDate,
 
       // For service invoices, Zoogno is the seller/supplier
       sellerId: ctx.order.seller,
@@ -437,7 +586,7 @@ async function buildZoognoServiceDocs(ctx) {
       // Invoice
       zoognoInvoiceNo,
       zoognoInvoiceDate,
-      zoognoInvoiceSeries: INVOICE_SERIES.ZOOGNO_SERVICE,
+      zoognoInvoiceSeries,
 
       // Service line
       hsnSac: line.sacCode,
@@ -484,8 +633,22 @@ async function buildCommissionDoc(ctx) {
     ? roundCurrency((commissionValue / commissionBase) * 100)
     : 0;
 
+  // GST-on-top orders: the commission invoice is Zoogno's CR (registered seller) or CU
+  // (unregistered) document, issued here at delivery. If that fails the row still gets written
+  // with the old ZG_COM number, so the ledger is never missing the commission.
+  let commissionDoc = null;
+  if (isGstOnTop(breakdown)) {
+    try {
+      commissionDoc = (await issueCommissionDocument(ctx.order)).document;
+    } catch (docErr) {
+      console.error("[GstTransactionService] Commission document failed:", docErr.message, { orderId: String(ctx.order._id) });
+    }
+  }
+
   const gstTxnId = await nextGstTxnId(financialYear);
-  const commissionInvoiceNo = await nextInvoiceNumber(INVOICE_SERIES.ZOOGNO_COMMISSION, financialYear);
+  const commissionInvoiceNo = commissionDoc
+    ? commissionDoc.documentNo
+    : await nextInvoiceNumber(INVOICE_SERIES.ZOOGNO_COMMISSION, financialYear);
 
   // The rate actually deducted from the payout wins over today's configuration.
   const commissionGstRate =
@@ -493,13 +656,22 @@ async function buildCommissionDoc(ctx) {
     (breakdown.commissionGstAmount > 0 ? COMMISSION_GST_RATE_PERCENT : gstConfig.commissionGstRate);
 
   // Zoogno charges seller: Zoogno's state is supplier state, seller's state is recipient state
-  const taxBreak = computeTaxBreakdown({
-    supplierStateCode: ctx.zoognoStateCode,
-    posCode: ctx.sellerStateCode || ctx.zoognoStateCode,
-    taxableValue: commissionValue,
-    gstRate: commissionGstRate,
-    customerGstin: ctx.sellerGstin, // Seller may be registered (B2B)
-  });
+  const docLine = commissionDoc?.lines?.find((l) => l.kind === ZOOGNO_LINE_KIND.COMMISSION);
+  const taxBreak = docLine
+    ? taxFromDocumentLine(docLine, {
+        supplierStateCode: ctx.zoognoStateCode,
+        posCode: ctx.sellerStateCode || ctx.zoognoStateCode,
+        customerGstin: commissionDoc.recipientGstin,
+      })
+    : computeTaxBreakdown({
+        supplierStateCode: ctx.zoognoStateCode,
+        posCode: ctx.sellerStateCode || ctx.zoognoStateCode,
+        taxableValue: commissionValue,
+        gstRate: commissionGstRate,
+        customerGstin: ctx.sellerGstin, // Seller may be registered (B2B)
+      });
+  // A CU invoice goes to the seller as unregistered, even if a GSTIN is on file but unverified.
+  const recipientGstin = commissionDoc ? commissionDoc.recipientGstin || null : ctx.sellerGstin;
 
   return {
     gstTxnId,
@@ -524,13 +696,13 @@ async function buildCommissionDoc(ctx) {
     // Seller is the "customer" for commission invoice
     customerId: ctx.order.seller,
     customerName: ctx.seller?.shopName || ctx.seller?.name || "",
-    customerGstin: ctx.sellerGstin,
-    customerType: ctx.sellerGstin ? "B2B" : "B2C",
+    customerGstin: recipientGstin,
+    customerType: recipientGstin ? "B2B" : "B2C",
     customerState: ctx.sellerState,
     customerStateCode: ctx.sellerStateCode,
 
     // Supply: Zoogno to seller
-    supplyType: ctx.sellerGstin ? "B2B" : "B2C",
+    supplyType: recipientGstin ? "B2B" : "B2C",
     placeOfSupply: ctx.sellerState,
     placeOfSupplyCode: ctx.sellerStateCode,
     isInterState: taxBreak.isInterState,
@@ -539,8 +711,8 @@ async function buildCommissionDoc(ctx) {
 
     // Invoice — Zoogno raises commission invoice to seller
     zoognoInvoiceNo: commissionInvoiceNo,
-    zoognoInvoiceDate: ctx.deliveredAt,
-    zoognoInvoiceSeries: INVOICE_SERIES.ZOOGNO_COMMISSION,
+    zoognoInvoiceDate: commissionDoc?.issuedAt || ctx.deliveredAt,
+    zoognoInvoiceSeries: commissionDoc?.series || INVOICE_SERIES.ZOOGNO_COMMISSION,
 
     // Service line
     hsnSac: gstConfig.commissionSac,
@@ -602,10 +774,30 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
     .map((ri) => (typeof ri?.toObject === "function" ? ri.toObject() : ri))
     .filter((ri) => ri && ri.status !== "rejected");
 
-  const { note, created, skipped } = await issueCreditNoteForOrder(order, {
+  let { note, created, skipped } = await issueCreditNoteForOrder(order, {
     returnItems,
     reason: "RETURN",
   });
+  // A restaurant order priced with GST on top has no seller invoice: Zoogno invoiced the food on
+  // its ZF invoice (Section 9(5)), so the credit note is Zoogno's, in the ZF series.
+  let zoognoNote = false;
+  if (!note && skipped === "NO_ORIGINAL_INVOICE" && isGstOnTop(order.paymentBreakdown)) {
+    const zf = await issueZoognoCreditNoteForReturn(order, { returnItems, reason: "RETURN" });
+    if (zf.document) {
+      const d = zf.document;
+      zoognoNote = true;
+      created = zf.created;
+      skipped = undefined;
+      note = {
+        ...d,
+        sellerDocNo: d.documentNo,
+        zoognoRefNo: d.documentNo,
+        originalSellerDocNo: d.originalDocumentNo,
+      };
+    } else if (zf.skipped !== "NO_ORIGINAL_DOCUMENT") {
+      skipped = zf.skipped;
+    }
+  }
   if (!note) {
     if (skipped && skipped !== "NO_ORIGINAL_INVOICE") {
       console.warn(`[GstTransactionService] Credit note not issued (${skipped})`, { orderId: String(order._id) });
@@ -671,7 +863,11 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
       // platform-wide reference is kept alongside it.
       creditNoteNo: note.sellerDocNo,
       zoognoRefNo: note.zoognoRefNo,
-      invoiceId: note._id,
+      // invoiceId points into the seller-invoice register; a ZF note lives in ZoognoDocument.
+      invoiceId: zoognoNote ? undefined : note._id,
+      ...(zoognoNote
+        ? { zoognoInvoiceNo: note.documentNo, zoognoInvoiceDate: note.issuedAt, zoognoInvoiceSeries: note.series }
+        : {}),
       supplierInvoiceDate: note.issuedAt,
       originalGstTxnId: orig.gstTxnId,
       originalInvoiceNo: note.originalSellerDocNo,

@@ -434,6 +434,19 @@ const orderSchema = new mongoose.Schema(
       issuedAt: Date,
       status: { type: String, enum: ["ISSUED", "CANCELLED"] },
     },
+    // Documents ZOOGNO issued for this order under its own GSTIN (full records in the
+    // `zoognodocuments` collection): ZF / ZS to the customer, CR / CU commission to the seller,
+    // and credit notes. Only on orders priced with GST on top.
+    zoognoDocuments: [
+      {
+        _id: false,
+        documentId: { type: mongoose.Schema.Types.ObjectId, ref: "ZoognoDocument" },
+        series: String,
+        docType: String,
+        documentNo: String,
+        issuedAt: Date,
+      },
+    ],
     // Audit trail of every time an admin FORCED this order's status (see adminOrderStatusService).
     adminStatusOverrides: [
       {

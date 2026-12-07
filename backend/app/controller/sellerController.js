@@ -33,6 +33,11 @@ import {
   generateDocumentsIssuedCsv,
 } from "../services/gst/gstReportService.js";
 import { listInvoices, getInvoiceById } from "../services/gst/invoiceService.js";
+import {
+  COMMISSION_SERIES,
+  getZoognoDocumentById,
+  listZoognoDocuments,
+} from "../services/gst/zoognoInvoiceService.js";
 import getPagination from "../utils/pagination.js";
 import {
   getNearbySellerIdsForCustomer,
@@ -596,6 +601,47 @@ export const getMyInvoiceController = async (req, res) => {
     const invoice = await getInvoiceById(req.params.invoiceId, { sellerId: req.user.id });
     if (!invoice) return handleResponse(res, 404, "Invoice not found");
     return handleResponse(res, 200, "Invoice fetched", invoice);
+  } catch (error) {
+    return handleResponse(res, error.statusCode || 500, error.message);
+  }
+};
+
+/* ===============================
+   COMMISSION INVOICES (SELLER) - Zoogno's CR / CU invoices to this seller
+================================ */
+// Same confinement as above: sellerId from the token, and only the commission series, whatever
+// `series` the client asks for (a seller never sees Zoogno's customer documents).
+export const listMyCommissionInvoicesController = async (req, res) => {
+  try {
+    const { search, docType, status, financialYear, startDate, endDate } = req.query || {};
+    const requested = String(req.query?.series || "")
+      .split(",")
+      .filter((s) => COMMISSION_SERIES.includes(s));
+    const pagination = getPagination(req, { defaultLimit: 25, maxLimit: 100 });
+    const result = await listZoognoDocuments(
+      {
+        sellerId: req.user.id,
+        series: (requested.length ? requested : COMMISSION_SERIES).join(","),
+        search,
+        docType,
+        status,
+        financialYear,
+        startDate,
+        endDate,
+      },
+      pagination,
+    );
+    return handleResponse(res, 200, "Commission invoices fetched", result);
+  } catch (error) {
+    return handleResponse(res, error.statusCode || 500, error.message);
+  }
+};
+
+export const getMyCommissionInvoiceController = async (req, res) => {
+  try {
+    const document = await getZoognoDocumentById(req.params.documentId, { sellerId: req.user.id });
+    if (!document) return handleResponse(res, 404, "Commission invoice not found");
+    return handleResponse(res, 200, "Commission invoice fetched", document);
   } catch (error) {
     return handleResponse(res, error.statusCode || 500, error.message);
   }

@@ -29,6 +29,11 @@ import { SELLER_TAX_PROFILE_FIELDS, sellerForOrderTax } from "../../utils/seller
 import { escapeRegExp } from "../admin/shared/sellerAdminUtils.js";
 import logger from "../logger.js";
 import {
+  cancelZoognoDocumentsForOrder,
+  ensureZoognoDocumentIndexes,
+  issueZoognoCustomerDocument,
+} from "./zoognoInvoiceService.js";
+import {
   computeTaxBreakdown,
   computeInclusiveTaxBreakdown,
   stateCodeFromGstin,
@@ -64,6 +69,7 @@ const PREFIX_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
  */
 export async function ensureInvoiceIndexes() {
   await Invoice.createIndexes();
+  await ensureZoognoDocumentIndexes();
   await Seller.collection.createIndex(
     { invoicePrefix: 1 },
     { unique: true, partialFilterExpression: { invoicePrefix: { $type: "string" } } },
@@ -286,6 +292,33 @@ export async function issueInvoiceForOrder(
     return { invoice: null, created: false, skipped: "NO_ITEMS" };
   }
 
+  // Orders priced with GST on top also get Zoogno's own document (zoognoInvoiceService.js).
+  // A restaurant order (Section 9(5)) gets ONLY that: Zoogno's ZF invoice covers the food and
+  // the fees, and the restaurant issues no invoice of its own. A goods order gets ZS for the
+  // fees as well as the seller's invoice below; a ZS failure must not stop the seller's.
+  const breakdown = order.paymentBreakdown || {};
+  if (breakdown.gstPricingMode === "ON_TOP") {
+    if (breakdown.section95?.applicable) {
+      const issued = await issueZoognoCustomerDocument(order, { trigger });
+      return {
+        invoice: null,
+        created: false,
+        skipped: "ZOOGNO_ISSUES_UNDER_SECTION_9_5",
+        zoognoDocument: issued.document,
+        zoognoCreated: issued.created,
+      };
+    }
+    try {
+      await issueZoognoCustomerDocument(order, { trigger });
+    } catch (err) {
+      logger.error("Zoogno fee invoice (ZS) could not be issued", {
+        scope: "INVOICE",
+        orderId: order.orderId,
+        error: err?.message,
+      });
+    }
+  }
+
   const findExisting = () =>
     Invoice.findOne({ orderMongoId: order._id, docType: INVOICE_DOC_TYPE.INVOICE }).lean();
 
@@ -429,6 +462,14 @@ export async function cancelInvoiceForOrder(
 ) {
   const order = await loadOrder(orderOrId);
   if (!order) return { cancelled: false, skipped: "ORDER_NOT_FOUND" };
+
+  // Zoogno's ZF / ZS document for the order is cancelled with it (number kept; no-op after
+  // delivery). Best-effort: it must not stop the seller's invoice being cancelled.
+  try {
+    await cancelZoognoDocumentsForOrder(order, { reason, cancelledBy });
+  } catch (err) {
+    logger.error("Zoogno document cancel failed", { scope: "INVOICE", orderId: order.orderId, error: err?.message });
+  }
 
   const invoice = await Invoice.findOne({
     orderMongoId: order._id,
