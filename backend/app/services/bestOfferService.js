@@ -4,6 +4,7 @@ import Product from "../models/product.js";
 import Category from "../models/category.js";
 import Order from "../models/order.js";
 import { roundCurrency } from "../utils/money.js";
+import { isFoodLine, isFoodLineItem } from "../utils/productType.js";
 import { resolveCommissionConfig } from "./finance/pricingService.js";
 import { COMMISSION_TYPE } from "../constants/finance.js";
 
@@ -558,10 +559,41 @@ export async function refundOfferBudgetForCancelledOrder(orderOrId, { session = 
 }
 
 /**
+ * The 5% GST added on top of the food (Section 9(5)) that goes back with the returned food.
+ * With `returnItems`, exactly the returned food lines' GST; without, the order's food GST in
+ * proportion to the value returned (all-food orders, where the two agree).
+ */
+function foodGstForReturn(order, returnRatio, returnItems) {
+  const pb = order?.paymentBreakdown || {};
+  if (pb.gstPricingMode !== "ON_TOP" || !pb.section95?.applicable) return 0;
+  const lines = Array.isArray(pb.lineItems) ? pb.lineItems : [];
+  const items = Array.isArray(order?.items) ? order.items : [];
+  if (!Array.isArray(returnItems) || (returnItems.length === 0 && lines.every(isFoodLineItem))) {
+    return roundCurrency(Number(pb.section95.foodGstAmount || 0) * returnRatio);
+  }
+  let total = 0;
+  for (const ri of returnItems) {
+    if (!ri || ri.status === "rejected") continue;
+    const index = Number.isInteger(ri.itemIndex) && items[ri.itemIndex]
+      ? ri.itemIndex
+      : items.findIndex(
+          (it) => String(it.product) === String(ri.product) && (ri.variantSlot == null || it.variantSlot === ri.variantSlot),
+        );
+    if (index < 0 || !isFoodLine(pb, index)) continue;
+    const ordered = Number(items[index]?.quantity) || 1;
+    const quantity = Math.min(Number(ri.quantity) || 0, ordered);
+    total += (Number(lines[index]?.gstAmount || 0) * quantity) / ordered;
+  }
+  return roundCurrency(total);
+}
+
+/**
  * Computes proportional seller/platform discount reversal and net customer refund
  * for full or partial post-delivery returns.
+ * `returnItems` (optional, as Order.returnItems): which lines came back, so the GST added on
+ * returned food is refunded exactly - needed when an order has both food and goods.
  */
-export function computeProportionalDiscountRefund(order, grossReturnValue) {
+export function computeProportionalDiscountRefund(order, grossReturnValue, returnItems = undefined) {
   const pb = order?.paymentBreakdown || {};
   const productSubtotal = roundCurrency(pb.productSubtotal || order?.pricing?.subtotal || 0);
   const gross = roundCurrency(Math.max(0, Number(grossReturnValue || 0)));
@@ -583,11 +615,8 @@ export function computeProportionalDiscountRefund(order, grossReturnValue) {
   const sellerShareReversed = roundCurrency(sellerFundedDiscount * returnRatio);
   const platformShareReversed = roundCurrency(platformFundedDiscount * returnRatio);
   const reversedTotal = roundCurrency(sellerShareReversed + platformShareReversed);
-  // GST-on-top restaurant orders: the 5% added on the food is refunded with it.
-  const foodGstRefunded =
-    pb.gstPricingMode === "ON_TOP" && pb.section95?.applicable
-      ? roundCurrency(Number(pb.section95.foodGstAmount || 0) * returnRatio)
-      : 0;
+  // GST-on-top food: the 5% added on the food is refunded with it.
+  const foodGstRefunded = foodGstForReturn(order, returnRatio, returnItems);
   const customerRefundAmount = roundCurrency(Math.max(0, gross - reversedTotal) + foodGstRefunded);
 
   return {

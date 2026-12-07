@@ -1202,7 +1202,7 @@ export const completeReturnAndRefund = async (order) => {
         0,
       )
     : 0;
-  const discountRefund = computeProportionalDiscountRefund(order, grossReturnValue);
+  const discountRefund = computeProportionalDiscountRefund(order, grossReturnValue, order.returnItems);
   const refundAmount =
     order.returnRefundAmount != null && order.returnRefundAmount < grossReturnValue
       ? order.returnRefundAmount

@@ -156,6 +156,14 @@ export const SELLER_BUSINESS_TYPE = {
   GOODS: "GOODS",
 };
 
+// What a product is, chosen on the product form. FOOD is restaurant service: on GST-on-top orders
+// Zoogno pays 5% under Section 9(5) and invoices it on ZF. GOODS ("Grocery / Other Products")
+// keeps the seller's own HSN, GST rate and invoice. One seller may sell both.
+export const PRODUCT_TYPE = {
+  FOOD: "FOOD",
+  GOODS: "GOODS",
+};
+
 // How an order's prices relate to GST (frozen on the order; see utils/gstOnTop.js).
 // INCLUSIVE: prices and fees contain the GST (every order placed before the switch).
 // ON_TOP:    restaurant food (9(5)) and Zoogno's fees have GST added to the bill.

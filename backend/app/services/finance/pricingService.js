@@ -24,11 +24,13 @@ import { computeCommissionGstAmount, resolveCommissionGstRate } from "../../util
 import { computeSellerLineGst } from "../../utils/lineGst.js";
 import { computeSellerTcs } from "../../utils/sellerTcs.js";
 import {
+  DEFAULT_RESTAURANT_SAC,
   finalizeBreakdownTotals,
   gstOnTopSettings,
-  isRestaurantSupply,
   MAX_PACKAGING_CHARGE,
 } from "../../utils/gstOnTop.js";
+import { goodsTaxProfile, productTypeOf } from "../../utils/productType.js";
+import { PRODUCT_TYPE } from "../../constants/finance.js";
 
 function toObjectIdString(value) {
   if (!value) return "";
@@ -368,7 +370,7 @@ export async function hydrateOrderItems(
     .filter(Boolean);
 
   const productQuery = Product.find({ _id: { $in: productIds } })
-    .select("_id name salePrice price mainImage headerId categoryId subcategoryId sellerId status approvalStatus variants hsnCode gstRate upcNumber stock isOutOfStock")
+    .select("_id name salePrice price mainImage headerId categoryId subcategoryId sellerId status approvalStatus variants hsnCode gstRate productType upcNumber stock isOutOfStock")
     .lean();
   if (session) productQuery.session(session);
   const products = await productQuery;
@@ -445,6 +447,7 @@ export async function hydrateOrderItems(
       variantName: resolvedVariant ? String(resolvedVariant?.name || "").trim() : "",
       hsnCode: product.hsnCode,
       productGstRate: product.gstRate,
+      productType: product.productType || null,
       upcNumber: product.upcNumber,
     };
   });
@@ -624,19 +627,26 @@ export async function generateOrderPaymentBreakdown({
     };
   });
 
-  // GST on top (utils/gstOnTop.js): restaurant food carries 5% under Section 9(5), added to the
-  // bill, and the restaurant's packaging charge joins the order. Off: prices stay GST-inclusive.
+  // GST on top (utils/gstOnTop.js): food lines carry 5% under Section 9(5), added to the bill,
+  // and the restaurant's packaging charge joins any order with food. Goods lines stay the
+  // seller's own GST-inclusive supply. Off: everything stays as before, seller by seller.
+  // Each line's product type is frozen on it (utils/productType.js).
   const gstOnTop = gstOnTopSettings(effectiveSettings.gstConfig);
-  const restaurantSupply = isRestaurantSupply(sellerTaxProfile);
-  const section95Applies = gstOnTop.enabled && restaurantSupply;
+  lineItems.forEach((line, idx) => {
+    line.productType = productTypeOf(normalizedItems[idx], sellerTaxProfile);
+  });
+  const isFood = (idx) => gstOnTop.enabled && lineItems[idx].productType === PRODUCT_TYPE.FOOD;
+  const section95Applies = lineItems.some((_, idx) => isFood(idx));
   const packaging = section95Applies
     ? roundCurrency(Math.min(Math.max(Number(packagingCharge) || 0, 0), MAX_PACKAGING_CHARGE))
     : 0;
-  // Packaging is paid to the restaurant and carries commission at the order's own commission
-  // rate (the commission on the food divided by the food it was charged on).
-  const commissionBaseTotal = lineItems.reduce((sum, line) => sum + Number(line.commissionBaseSubtotal || 0), 0);
+  // Packaging is paid to the restaurant and carries commission at the food's own commission
+  // rate (the commission on the food lines divided by the food it was charged on).
+  const foodLines = lineItems.filter((_, idx) => isFood(idx));
+  const commissionBaseTotal = foodLines.reduce((sum, line) => sum + Number(line.commissionBaseSubtotal || 0), 0);
+  const foodCommission = foodLines.reduce((sum, line) => sum + Number(line.adminProductCommission || 0), 0);
   const packagingCommissionRate = commissionBaseTotal > 0
-    ? Math.min(1, Math.max(0, adminProductCommissionTotal / commissionBaseTotal))
+    ? Math.min(1, Math.max(0, foodCommission / commissionBaseTotal))
     : 0;
   const packagingCommission = roundCurrency(packaging * packagingCommissionRate);
   if (packaging > 0) {
@@ -648,13 +658,17 @@ export async function generateOrderPaymentBreakdown({
   // here, when the amount is frozen on the order, because settlement must never rewrite it.
   const commissionGstRate = resolveCommissionGstRate(effectiveSettings.gstConfig?.commissionGstRate);
   const commissionGstAmount = computeCommissionGstAmount(adminProductCommissionTotal, commissionGstRate);
+  // With GST on top a restaurant's GOODS are its own Section 52 supply (TCS, its own GST status);
+  // its food is Zoogno's Section 9(5) supply, which carries no TCS. Without it: as before.
+  const lineSeller = gstOnTop.enabled ? goodsTaxProfile(sellerTaxProfile) : sellerTaxProfile;
   const tcs = computeSellerTcs({
     lineItems: lineItems.map((line, idx) => ({
       itemSubtotal: line.itemSubtotal,
       gstRate: normalizedItems[idx].productGstRate,
-      hsnCode: normalizedItems[idx].hsnCode,
+      // Restaurant service SAC: excluded from TCS (utils/sellerTcs.js).
+      hsnCode: isFood(idx) ? gstOnTop.restaurantSac || DEFAULT_RESTAURANT_SAC : normalizedItems[idx].hsnCode,
     })),
-    seller: sellerTaxProfile,
+    seller: lineSeller,
     gstConfig: effectiveSettings.gstConfig,
     sellerFundedDiscount: resolvedSellerFunded,
   });
@@ -667,7 +681,8 @@ export async function generateOrderPaymentBreakdown({
       itemSubtotal: line.itemSubtotal,
       gstRate: normalizedItems[idx].productGstRate,
     })),
-    seller: sellerTaxProfile,
+    // Food lines are redone by finalizeBreakdownTotals (Section 9(5), GST on top).
+    seller: lineSeller,
     gstConfig: effectiveSettings.gstConfig,
     sellerFundedDiscount: resolvedSellerFunded,
   });

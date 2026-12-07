@@ -36,6 +36,7 @@ const { getBillForOrder } = await import("../app/services/gst/billService.js");
 const { generateZoognoReportCsv, generateZoognoReportJson } = await import("../app/services/gst/zoognoReportService.js");
 const { generateCaPackage } = await import("../app/services/gst/gstReportService.js");
 const { financialYearIST } = await import("../app/services/gst/invoiceNumbering.js");
+const { computeProportionalDiscountRefund } = await import("../app/services/bestOfferService.js");
 
 const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const sum = (arr, f) => r2(arr.reduce((a, x) => a + (Number(f(x)) || 0), 0));
@@ -56,6 +57,7 @@ async function placeOrder(seller, { items, tip = 0, onTop = true, workflowStatus
     preHydratedItems: items.map((it) => ({
       productId: String(it.product), productName: it.name, quantity: it.quantity, price: it.price,
       sellerId: String(seller._id), subcategoryId: String(ids.category), productGstRate: it.gstRate,
+      productType: it.productType,
     })),
     distanceKm: 2,
     deliverySettings: {
@@ -386,6 +388,78 @@ run("GST end to end (real database)", () => {
     const all = await ZoognoDocument.find({ series: "ZF", docType: "INVOICE", financialYear: FY }).sort({ documentSeq: 1 }).lean();
     expect(all.map((d) => d.documentSeq)).toEqual(all.map((_, i) => i + 1));
     expect(new Set(all.map((d) => d.documentNo)).size).toBe(all.length);
+  });
+
+  it("food and groceries on one order: food on ZF, groceries on the seller's invoice, per line", async () => {
+    const food = { ...thali(), productType: "FOOD" };
+    const groceries = { ...rice(), productType: "GOODS" };
+    const order = await placeOrder(sellers.spice, { items: [food, groceries], tip: 10 });
+    const bd = order.paymentBreakdown;
+    expect(bd.lineItems.map((l) => l.productType)).toEqual(["FOOD", "GOODS"]);
+    expect(bd.section95).toMatchObject({ applicable: true, foodValue: 200 });
+    expect(bd.lineItems[1].tcsAmount).toBeGreaterThan(0); // groceries: Section 52 TCS
+    expect(bd.lineItems[0].tcsAmount).toBe(0);
+
+    const issued = await issueInvoiceForOrder(order, { trigger: "DISPATCH" });
+    const zf = await ZoognoDocument.findOne({ orderMongoId: order._id, docType: "INVOICE" }).lean();
+    expect(zf.series).toBe("ZF");
+    expect(zf.lines.map((l) => l.kind)).toEqual(["FOOD", "PACKAGING", "DELIVERY_FEE", "PLATFORM_FEE"]);
+    const invoice = issued.invoice;
+    expect(invoice.documentKind).toBe("TAX_INVOICE");
+    expect(invoice.lines).toHaveLength(1);
+    expect(invoice.lines[0]).toMatchObject({ hsnSac: "1006" });
+    expect(r2(invoice.grandTotal)).toBe(210);
+    expect(await ZoognoDocument.countDocuments({ orderMongoId: order._id, series: "ZS" })).toBe(0);
+    // ZF + the seller's invoice + the tip is exactly what the customer paid.
+    expect(r2(zf.grandTotal + invoice.grandTotal + bd.tipTotal)).toBe(r2(bd.grandTotal));
+
+    const bill = await getBillForOrder(order.orderId, { userId: String(ids.customer), role: "customer" });
+    expect(bill.type).toBe("MIXED");
+    expect(bill.sections.map((s) => s.role)).toEqual(["ZOOGNO", "SELLER"]);
+    expect(bill.grandTotal).toBe(r2(bd.grandTotal));
+    expect(sum(bill.summary, (r) => r.amount)).toBe(bill.grandTotal);
+
+    const delivered = await deliver(order);
+    const sales = await GstTransaction.find({ orderId: delivered._id, txnType: "SELLER_PRODUCT_SALE" }).lean();
+    const s95 = sales.filter((r) => r.section === "SECTION_9_5");
+    const goods = sales.filter((r) => r.section !== "SECTION_9_5");
+    expect(s95).toHaveLength(2); // the food line + packaging
+    expect(new Set(s95.map((r) => r.zoognoInvoiceNo))).toEqual(new Set([zf.documentNo]));
+    expect(sum(s95, (r) => r.gstAmount)).toBe(r2(bd.section95.gstAmount));
+    expect(goods).toHaveLength(1);
+    expect(goods[0]).toMatchObject({ section: "SECTION_52_TCS", supplierInvoiceNo: invoice.sellerDocNo });
+    expect(goods[0].zoognoInvoiceNo || null).toBeNull();
+    const services = await GstTransaction.find({ orderId: delivered._id, txnType: "ZOOGNO_SERVICE_SALE" }).lean();
+    expect(new Set(services.map((r) => r.zoognoInvoiceNo))).toEqual(new Set([zf.documentNo]));
+    const cr = await ZoognoDocument.findOne({ orderMongoId: order._id, series: "CR" }).lean();
+    expect(r2(cr.gstAmount)).toBe(r2(bd.commissionGstAmount));
+
+    // Return one thali and the rice: a ZF credit note and a seller credit note.
+    await Order.updateOne({ _id: order._id }, { $set: { returnItems: [
+      { product: food.product, name: food.name, quantity: 1, price: 100, itemIndex: 0, status: "approved" },
+      { product: groceries.product, name: groceries.name, quantity: 1, price: 210, itemIndex: 1, status: "approved" },
+    ] } });
+    const withReturn = await Order.findById(order._id).lean();
+    const { notes } = await createCreditNoteForReturn(withReturn, 310);
+    expect(notes).toHaveLength(2);
+    const zfCn = notes.find((n) => n.series === "ZF");
+    const sellerCn = notes.find((n) => n.series !== "ZF");
+    expect(zfCn.documentNo).toMatch(new RegExp(`^ZF/${SHORT_FY}/CN`));
+    expect(r2(zfCn.taxableValue)).toBe(r2(zf.lines[0].taxableValue / 2));
+    expect(sellerCn.lines).toHaveLength(1);
+    expect(r2(sellerCn.grandTotal)).toBe(210);
+
+    const cnRows = await GstTransaction.find({ orderId: order._id, txnType: "CREDIT_NOTE" }).lean();
+    expect(cnRows).toHaveLength(2);
+    expect(cnRows.find((r) => r.section === "SECTION_9_5").creditNoteNo).toBe(zfCn.documentNo);
+    expect(cnRows.find((r) => r.section !== "SECTION_9_5").creditNoteNo).toBe(sellerCn.sellerDocNo);
+
+    await createCreditNoteForReturn(withReturn, 310); // retry
+    expect(await GstTransaction.countDocuments({ orderId: order._id, txnType: "CREDIT_NOTE" })).toBe(2);
+
+    // The customer gets back the GST added on the returned thali (5), not on the rice.
+    const refund = computeProportionalDiscountRefund(withReturn, 310, withReturn.returnItems);
+    expect(refund.foodGstRefunded).toBe(5);
   });
 
   it("reports tie out with the ledger and the register", async () => {

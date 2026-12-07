@@ -50,6 +50,7 @@ import {
 } from "../../constants/finance.js";
 import { orderLineSale, isSellerSupplyTaxable } from "../../utils/lineGst.js";
 import { feeAmountIncludingGst, isGstOnTop } from "../../utils/gstOnTop.js";
+import { goodsEcoMechanism } from "../../utils/productType.js";
 import { SELLER_TAX_PROFILE_FIELDS, sellerForOrderTax } from "../../utils/sellerGst.js";
 import { issueInvoiceForOrder, issueCreditNoteForOrder } from "./invoiceService.js";
 import {
@@ -253,13 +254,16 @@ async function buildSellerProductSaleDocs(ctx) {
   // would report in February against a January-dated invoice and fail to reconcile with the
   // seller's GSTR-1. Falls back to delivery date only if no invoice exists.
   const invoice = ctx.invoice || null;
-  // Restaurant order with GST on top: the supply is invoiced by ZOOGNO on its ZF invoice
-  // (Section 9(5)), so the rows follow that document instead of a seller invoice.
+  // Food with GST on top is invoiced by ZOOGNO on its ZF invoice (Section 9(5)): those rows follow
+  // that document. Goods follow the seller's invoice - on an order with both, each line its own.
   const zf = ctx.zoognoCustomerDoc?.series === ZOOGNO_SERIES.RESTAURANT_ORDER ? ctx.zoognoCustomerDoc : null;
-  const document = invoice || zf;
-  const saleFinancialYear = document?.financialYear || financialYear;
-  const saleTaxPeriod = document ? computeTaxPeriod(document.issuedAt) : taxPeriod;
-  const saleTaxPeriodDate = document?.issuedAt || ctx.taxPeriodDate;
+  const periodOf = (document) => ({
+    financialYear: document?.financialYear || financialYear,
+    taxPeriod: document ? computeTaxPeriod(document.issuedAt) : taxPeriod,
+    taxPeriodDate: document?.issuedAt || ctx.taxPeriodDate,
+  });
+  // With GST on top a restaurant's goods are its own Section 52 supply (utils/productType.js).
+  const goodsMechanism = isGstOnTop(breakdown) ? goodsEcoMechanism(ctx.sellerEcoMechanism) : ctx.sellerEcoMechanism;
   const zfFields = zf
     ? {
         section: ECO_TAX_MECHANISM.SECTION_9_5,
@@ -272,7 +276,12 @@ async function buildSellerProductSaleDocs(ctx) {
   const docs = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const gstTxnId = await nextGstTxnId(saleFinancialYear);
+    // On a ZF line the GST is Zoogno's (9(5)) whatever the restaurant's registration, and the
+    // row carries the amounts printed on the ZF invoice.
+    const zfLine = zf?.lines?.find((l) => l.kind === ZOOGNO_LINE_KIND.FOOD && l.lineItemIndex === i);
+    const period = periodOf(zfLine ? zf : invoice);
+    const lineMechanism = zfLine ? ECO_TAX_MECHANISM.SECTION_9_5 : goodsMechanism;
+    const gstTxnId = await nextGstTxnId(period.financialYear);
     const sale = orderLineSale(order, i);
     const qty = sale.quantity;
     // Follows the issued document where there is one, so the ledger and the invoice agree.
@@ -281,13 +290,10 @@ async function buildSellerProductSaleDocs(ctx) {
       : ctx.sellerGstStatus === SELLER_GST_STATUS.REGISTERED;
     const taxable = isSellerSupplyTaxable({
       gstStatus: registered ? SELLER_GST_STATUS.REGISTERED : SELLER_GST_STATUS.UNREGISTERED,
-      ecoTaxMechanism: ctx.sellerEcoMechanism,
+      ecoTaxMechanism: lineMechanism,
     });
     const gstRate = taxable ? sale.gstRate : 0;
 
-    // On a ZF order the GST is Zoogno's (9(5)) whatever the restaurant's registration, and the
-    // row carries the amounts printed on the ZF invoice.
-    const zfLine = zf?.lines?.find((l) => l.kind === ZOOGNO_LINE_KIND.FOOD && l.lineItemIndex === i);
     const taxBreak = zfLine
       ? taxFromDocumentLine(zfLine, {
           supplierStateCode: ctx.sellerStateCode,
@@ -318,9 +324,9 @@ async function buildSellerProductSaleDocs(ctx) {
       lineItemIndex: i,
       lineItemId: item._id || undefined,
 
-      financialYear: saleFinancialYear,
-      taxPeriod: saleTaxPeriod,
-      taxPeriodDate: saleTaxPeriodDate,
+      financialYear: period.financialYear,
+      taxPeriod: period.taxPeriod,
+      taxPeriodDate: period.taxPeriodDate,
 
       // Seller
       sellerId: order.seller,
@@ -329,7 +335,7 @@ async function buildSellerProductSaleDocs(ctx) {
       sellerGstStatus: ctx.sellerGstStatus,
       sellerStateCode: ctx.sellerStateCode,
       sellerState: ctx.sellerState,
-      sellerEcoTaxMechanism: ctx.sellerEcoMechanism,
+      sellerEcoTaxMechanism: lineMechanism,
 
       // Customer
       customerId: order.customer,
@@ -344,15 +350,16 @@ async function buildSellerProductSaleDocs(ctx) {
       placeOfSupplyCode: ctx.posCode,
       isInterState: taxBreak.isInterState,
       isUnionTerritory: taxBreak.isUnionTerritory,
-      section: ctx.sellerEcoMechanism,
+      section: lineMechanism,
 
       // Invoice (Section 52: seller raises own invoice) - the seller's statutory number from
       // their own series, plus Zoogno's platform-wide reference. Null only for orders that
       // pre-date dual numbering; reports show those as such rather than inventing a number.
-      supplierInvoiceNo: invoice?.sellerDocNo || null,
-      supplierInvoiceDate: invoice?.issuedAt || ctx.deliveredAt,
-      zoognoRefNo: invoice?.zoognoRefNo || null,
-      invoiceId: invoice?._id || undefined,
+      // A food line is on Zoogno's ZF instead (zfFields below), never on the seller's invoice.
+      supplierInvoiceNo: zfLine ? null : invoice?.sellerDocNo || null,
+      supplierInvoiceDate: (zfLine ? zf.issuedAt : invoice?.issuedAt) || ctx.deliveredAt,
+      zoognoRefNo: zfLine ? null : invoice?.zoognoRefNo || null,
+      invoiceId: zfLine ? undefined : invoice?._id || undefined,
 
       // Product line
       productId: item.product,
@@ -382,14 +389,15 @@ async function buildSellerProductSaleDocs(ctx) {
       settlementStatus: "PENDING",
 
       generatedBy: "SYSTEM",
-      ...zfFields,
+      ...(zfLine ? zfFields : {}),
     });
   }
 
   // The restaurant's packaging charge is part of the same 9(5) supply, at the same rate.
   const packagingLine = zf?.lines?.find((l) => l.kind === ZOOGNO_LINE_KIND.PACKAGING);
   if (packagingLine) {
-    const gstTxnId = await nextGstTxnId(saleFinancialYear);
+    const zfPeriod = periodOf(zf);
+    const gstTxnId = await nextGstTxnId(zfPeriod.financialYear);
     const taxBreak = taxFromDocumentLine(packagingLine, {
       supplierStateCode: ctx.sellerStateCode,
       posCode: ctx.posCode,
@@ -402,9 +410,9 @@ async function buildSellerProductSaleDocs(ctx) {
       orderId: order._id,
       orderRefId: order.orderId,
       lineItemIndex: -1, // not an order item
-      financialYear: saleFinancialYear,
-      taxPeriod: saleTaxPeriod,
-      taxPeriodDate: saleTaxPeriodDate,
+      financialYear: zfPeriod.financialYear,
+      taxPeriod: zfPeriod.taxPeriod,
+      taxPeriodDate: zfPeriod.taxPeriodDate,
       sellerId: order.seller,
       sellerName: ctx.seller?.shopName || ctx.seller?.name || "",
       sellerGstin: ctx.sellerGstin,
@@ -774,43 +782,49 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
     .map((ri) => (typeof ri?.toObject === "function" ? ri.toObject() : ri))
     .filter((ri) => ri && ri.status !== "rejected");
 
-  let { note, created, skipped } = await issueCreditNoteForOrder(order, {
-    returnItems,
-    reason: "RETURN",
-  });
-  // A restaurant order priced with GST on top has no seller invoice: Zoogno invoiced the food on
-  // its ZF invoice (Section 9(5)), so the credit note is Zoogno's, in the ZF series.
-  let zoognoNote = false;
-  if (!note && skipped === "NO_ORIGINAL_INVOICE" && isGstOnTop(order.paymentBreakdown)) {
+  // Each returned line is credited by whoever invoiced it: goods by the seller (seller's CN
+  // series), food priced with GST on top by Zoogno (ZF credit note, Section 9(5)). An order with
+  // both can get one of each; issueCreditNoteForOrder and the ZF note each take only their lines.
+  const notes = [];
+  const seller = await issueCreditNoteForOrder(order, { returnItems, reason: "RETURN" });
+  if (seller.note) notes.push({ note: seller.note, created: seller.created, zoognoNote: false });
+  let skipped = seller.note ? undefined : seller.skipped;
+
+  if (isGstOnTop(order.paymentBreakdown) && order.paymentBreakdown?.section95?.applicable) {
     const zf = await issueZoognoCreditNoteForReturn(order, { returnItems, reason: "RETURN" });
     if (zf.document) {
       const d = zf.document;
-      zoognoNote = true;
-      created = zf.created;
-      skipped = undefined;
-      note = {
-        ...d,
-        sellerDocNo: d.documentNo,
-        zoognoRefNo: d.documentNo,
-        originalSellerDocNo: d.originalDocumentNo,
-      };
-    } else if (zf.skipped !== "NO_ORIGINAL_DOCUMENT") {
+      notes.push({
+        note: { ...d, sellerDocNo: d.documentNo, zoognoRefNo: d.documentNo, originalSellerDocNo: d.originalDocumentNo },
+        created: zf.created,
+        zoognoNote: true,
+      });
+    } else if (!notes.length && !["NO_ORIGINAL_DOCUMENT", "NOTHING_TO_CREDIT"].includes(zf.skipped)) {
       skipped = zf.skipped;
     }
   }
-  if (!note) {
-    if (skipped && skipped !== "NO_ORIGINAL_INVOICE") {
+
+  if (notes.length === 0) {
+    if (skipped && !["NO_ORIGINAL_INVOICE", "NOTHING_TO_CREDIT"].includes(skipped)) {
       console.warn(`[GstTransactionService] Credit note not issued (${skipped})`, { orderId: String(order._id) });
     }
-    return { note: null, skipped };
+    return { note: null, notes: [], skipped };
   }
 
+  for (const entry of notes) {
+    await mirrorCreditNoteToLedger(order, entry.note, { zoognoNote: entry.zoognoNote, session });
+  }
+  return { note: notes[0].note, created: notes[0].created, notes: notes.map((n) => n.note) };
+}
+
+/** GstTransaction CREDIT_NOTE rows for one credit note, netting off the matching sale rows. */
+async function mirrorCreditNoteToLedger(order, note, { zoognoNote = false, session } = {}) {
   const alreadyMirrored = await GstTransaction.countDocuments({
     orderId: order._id,
     txnType: GST_TXN_TYPE.CREDIT_NOTE,
     creditNoteNo: note.sellerDocNo,
   });
-  if (alreadyMirrored > 0) return { note, created };
+  if (alreadyMirrored > 0) return;
 
   const originals = await GstTransaction.find({
     orderId: order._id,
@@ -912,7 +926,6 @@ export async function createCreditNoteForReturn(order, refundAmount, { session }
   if (docs.length > 0) {
     await GstTransaction.insertMany(docs, session ? { session } : {});
   }
-  return { note, created };
 }
 
 /**

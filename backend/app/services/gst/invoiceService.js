@@ -25,6 +25,7 @@ import Seller from "../../models/seller.js";
 import User from "../../models/customer.js";
 import { roundCurrency } from "../../utils/money.js";
 import { orderLineSale } from "../../utils/lineGst.js";
+import { isFoodLine, sellerLineIndexes } from "../../utils/productType.js";
 import { SELLER_TAX_PROFILE_FIELDS, sellerForOrderTax } from "../../utils/sellerGst.js";
 import { escapeRegExp } from "../admin/shared/sellerAdminUtils.js";
 import logger from "../logger.js";
@@ -293,29 +294,34 @@ export async function issueInvoiceForOrder(
   }
 
   // Orders priced with GST on top also get Zoogno's own document (zoognoInvoiceService.js).
-  // A restaurant order (Section 9(5)) gets ONLY that: Zoogno's ZF invoice covers the food and
-  // the fees, and the restaurant issues no invoice of its own. A goods order gets ZS for the
-  // fees as well as the seller's invoice below; a ZS failure must not stop the seller's.
+  // Food (Section 9(5)) is invoiced by Zoogno on ZF, with the packaging and all the fees; an
+  // all-food order gets ONLY that. Goods are always the seller's own invoice below - next to the
+  // ZF on an order that has both, next to ZS (fees only) on a goods order. A ZS failure must not
+  // stop the seller's invoice.
   const breakdown = order.paymentBreakdown || {};
+  const sellerLines = sellerLineIndexes(order);
   if (breakdown.gstPricingMode === "ON_TOP") {
     if (breakdown.section95?.applicable) {
       const issued = await issueZoognoCustomerDocument(order, { trigger });
-      return {
-        invoice: null,
-        created: false,
-        skipped: "ZOOGNO_ISSUES_UNDER_SECTION_9_5",
-        zoognoDocument: issued.document,
-        zoognoCreated: issued.created,
-      };
-    }
-    try {
-      await issueZoognoCustomerDocument(order, { trigger });
-    } catch (err) {
-      logger.error("Zoogno fee invoice (ZS) could not be issued", {
-        scope: "INVOICE",
-        orderId: order.orderId,
-        error: err?.message,
-      });
+      if (sellerLines.length === 0) {
+        return {
+          invoice: null,
+          created: false,
+          skipped: "ZOOGNO_ISSUES_UNDER_SECTION_9_5",
+          zoognoDocument: issued.document,
+          zoognoCreated: issued.created,
+        };
+      }
+    } else {
+      try {
+        await issueZoognoCustomerDocument(order, { trigger });
+      } catch (err) {
+        logger.error("Zoogno fee invoice (ZS) could not be issued", {
+          scope: "INVOICE",
+          orderId: order.orderId,
+          error: err?.message,
+        });
+      }
     }
   }
 
@@ -344,9 +350,9 @@ export async function issueInvoiceForOrder(
   // Same simplification as gstTransactionService: place of supply follows the seller's state.
   const posCode = sellerStateCode || "";
   const includeTax = documentKindForSeller(seller) === TAX_DOCUMENT_KIND.TAX_INVOICE;
-  const lines = order.items.map((item, index) =>
+  const lines = sellerLines.map((index) =>
     buildLine({
-      item,
+      item: order.items[index],
       index,
       sale: orderLineSale(order, index),
       sellerStateCode,
@@ -615,6 +621,8 @@ export async function issueCreditNoteForOrder(
         );
     const item = idx >= 0 ? orderItems[idx] : null;
     if (!item) continue;
+    // Food was invoiced by Zoogno (ZF): its credit note is Zoogno's too.
+    if (isFoodLine(order.paymentBreakdown, idx)) continue;
     // Never credit more than was invoiced for the line.
     const quantity = Math.min(Number(ri.quantity) || 0, Number(item.quantity) || 0);
     if (quantity <= 0) continue;

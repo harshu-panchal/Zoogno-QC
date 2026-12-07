@@ -59,6 +59,14 @@ const productSchema = new mongoose.Schema(
             min: 0,
             max: 100,
         },
+        // FOOD (restaurant service: 5% under Section 9(5), SAC 996331, set automatically) or GOODS
+        // (grocery / other products: the seller's own HSN and GST rate). Products saved before
+        // this field existed follow their seller's business type (utils/productType.js).
+        productType: {
+            type: String,
+            enum: ["FOOD", "GOODS"],
+            default: undefined,
+        },
         upcNumber: {
             type: String,
             trim: true,

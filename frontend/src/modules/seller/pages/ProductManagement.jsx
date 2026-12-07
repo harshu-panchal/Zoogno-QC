@@ -210,6 +210,7 @@ const ProductManagement = () => {
     tags: "",
     weight: "",
     brand: "",
+    productType: "",
     hsnCode: "",
     upcNumber: "",
     foodPreference: "none",
@@ -239,7 +240,8 @@ const ProductManagement = () => {
             categoryId,
             subcategoryId,
             gstRate: formData.gstRate,
-            hsnCode: formData.hsnCode
+            hsnCode: formData.hsnCode,
+            productType: formData.productType || undefined,
           });
           if (res.data.success) {
             setSettlementPreview(res.data.result || res.data.results);
@@ -259,7 +261,7 @@ const ProductManagement = () => {
     } else {
       setSettlementPreview(null);
     }
-  }, [formData.variants?.[0]?.price, formData.variants?.[0]?.salePrice, formData.header, formData.category, formData.subcategory, formData.gstRate, formData.hsnCode]);
+  }, [formData.variants?.[0]?.price, formData.variants?.[0]?.salePrice, formData.header, formData.category, formData.subcategory, formData.gstRate, formData.hsnCode, formData.productType]);
 
   const safeProducts = useMemo(
     () => (Array.isArray(products) ? products : []),
@@ -403,13 +405,20 @@ const ProductManagement = () => {
         return;
       }
 
-      // HSN Code Validation
-      if (!formData.hsnCode) {
+      // Product type decides the GST: food gets 5% under Section 9(5) automatically.
+      if (!formData.productType) {
+        toast.error("Please choose a Product Type");
+        return;
+      }
+      const isFood = formData.productType === "FOOD";
+
+      // HSN Code Validation (grocery / other products only)
+      if (!isFood && !formData.hsnCode) {
         toast.error("Please provide an HSN Code");
         return;
       }
       const hsnRegex = /^(?:\d{4}|\d{6}|\d{8})$/;
-      if (!hsnRegex.test(formData.hsnCode)) {
+      if (!isFood && (!hsnRegex.test(formData.hsnCode) || formData.hsnCode.startsWith("9963"))) {
         toast.error("HSN Code must be exactly 4, 6, or 8 digits (numeric only)");
         return;
       }
@@ -442,8 +451,12 @@ const ProductManagement = () => {
       data.append("brand", formData.brand);
       data.append("weight", formData.weight);
       data.append("tags", formData.tags);
-      data.append("hsnCode", formData.hsnCode);
-      data.append("gstRate", formData.gstRate);
+      data.append("productType", formData.productType);
+      // Food: the server sets SAC 996331 and 5% (Section 9(5)).
+      if (!isFood) {
+        data.append("hsnCode", formData.hsnCode);
+        data.append("gstRate", formData.gstRate);
+      }
       if (formData.upcNumber) {
         data.append("upcNumber", formData.upcNumber);
       }
@@ -579,6 +592,7 @@ const ProductManagement = () => {
         tags: Array.isArray(item.tags) ? item.tags.join(", ") : item.tags || "",
         weight: item.weight || "",
         brand: item.brand || "",
+        productType: item.productType || "",
         hsnCode: item.hsnCode || "",
         gstRate: item.gstRate !== undefined && item.gstRate !== null ? Number(item.gstRate) : 18,
         upcNumber: item.upcNumber || "",
@@ -618,6 +632,7 @@ const ProductManagement = () => {
         tags: "",
         weight: "",
         brand: "",
+        productType: "",
         hsnCode: "",
         gstRate: 18,
         upcNumber: "",
@@ -1225,6 +1240,34 @@ const ProductManagement = () => {
                           />
                         </div>
                       </div>
+                      <div className="space-y-1.5 flex flex-col">
+                        <label className="text-[10px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest ml-1">
+                          Product Type <span className="text-rose-500">*</span>
+                        </label>
+                        <select
+                          value={formData.productType}
+                          onChange={(e) => {
+                            const productType = e.target.value;
+                            setFormData((prev) => ({
+                              ...prev,
+                              productType,
+                              // Moving food to goods: the restaurant SAC is not a goods HSN.
+                              ...(productType === "GOODS" && String(prev.hsnCode || "").startsWith("9963") ? { hsnCode: "", gstRate: 18 } : {}),
+                            }));
+                          }}
+                          className="w-full px-4 py-2.5 bg-slate-100 border-none rounded-xl text-sm font-semibold outline-none ring-primary/5 focus:ring-2 cursor-pointer"
+                        >
+                          <option value="">Select Product Type</option>
+                          <option value="FOOD">Food Products</option>
+                          <option value="GOODS">Grocery / Other Products</option>
+                        </select>
+                        {formData.productType === "FOOD" && (
+                          <p className="text-[11px] text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2 ml-1">
+                            GST is applied automatically: 5% under Section 9(5), SAC 996331. Zoogno pays this GST and invoices the food.
+                          </p>
+                        )}
+                      </div>
+                      {formData.productType === "GOODS" && (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-1.5 flex flex-col">
                           <label className="text-[10px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest ml-1">
@@ -1257,6 +1300,7 @@ const ProductManagement = () => {
                           <p className="text-[10px] text-slate-500 ml-1">Default is 18%</p>
                         </div>
                       </div>
+                      )}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-1.5 flex flex-col">
                           <label className="text-[10px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest ml-1">

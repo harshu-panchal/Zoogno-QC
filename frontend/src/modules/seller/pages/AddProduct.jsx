@@ -44,6 +44,7 @@ function defaultFormData() {
     tags: "",
     weight: "",
     brand: "",
+    productType: "",
     hsnCode: "",
     gstRate: 18,
     upcNumber: "",
@@ -193,7 +194,8 @@ const AddProduct = () => {
             categoryId,
             subcategoryId,
             gstRate: formData.gstRate,
-            hsnCode: formData.hsnCode
+            hsnCode: formData.hsnCode,
+            productType: formData.productType || undefined,
           });
           if (res.data.success) {
             setSettlementPreview(res.data.result || res.data.results);
@@ -213,7 +215,7 @@ const AddProduct = () => {
     } else {
       setSettlementPreview(null);
     }
-  }, [formData.variants[0]?.price, formData.variants[0]?.salePrice, formData.header, formData.category, formData.subcategory, formData.gstRate, formData.hsnCode]);
+  }, [formData.variants[0]?.price, formData.variants[0]?.salePrice, formData.header, formData.category, formData.subcategory, formData.gstRate, formData.hsnCode, formData.productType]);
 
   // Persist the in-progress listing so a refresh, dropped network, or closed tab never
   // wipes out what the seller already typed. Debounced so it isn't writing on every
@@ -270,13 +272,20 @@ const AddProduct = () => {
       return;
     }
 
-    // HSN Code Validation
-    if (!formData.hsnCode) {
+    // Product type decides the GST: food gets 5% under Section 9(5) automatically.
+    if (!formData.productType) {
+      toast.error("Please choose a Product Type");
+      return;
+    }
+    const isFood = formData.productType === "FOOD";
+
+    // HSN Code Validation (grocery / other products only)
+    if (!isFood && !formData.hsnCode) {
       toast.error("Please provide an HSN Code");
       return;
     }
     const hsnRegex = /^(?:\d{4}|\d{6}|\d{8})$/;
-    if (!hsnRegex.test(formData.hsnCode)) {
+    if (!isFood && !hsnRegex.test(formData.hsnCode)) {
       toast.error("HSN Code must be exactly 4, 6, or 8 digits (numeric only)");
       return;
     }
@@ -301,8 +310,12 @@ const AddProduct = () => {
       data.append("brand", formData.brand);
       data.append("weight", formData.weight);
       data.append("status", formData.status);
-      data.append("hsnCode", formData.hsnCode);
-      data.append("gstRate", formData.gstRate);
+      data.append("productType", formData.productType);
+      // Food: the server sets SAC 996331 and 5% (Section 9(5)).
+      if (formData.productType !== "FOOD") {
+        data.append("hsnCode", formData.hsnCode);
+        data.append("gstRate", formData.gstRate);
+      }
       if (formData.upcNumber) {
         data.append("upcNumber", formData.upcNumber);
       }
@@ -518,6 +531,26 @@ const AddProduct = () => {
                   />
                 </div>
               </div>
+              <div className="space-y-1.5 flex flex-col">
+                <label className="text-[10px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest ml-1">
+                  Product Type <span className="text-rose-500">*</span>
+                </label>
+                <CustomSelect
+                  value={formData.productType}
+                  onChange={(val) => setFormData({ ...formData, productType: val })}
+                  placeholder="Select Product Type"
+                  options={[
+                    { value: "FOOD", label: "Food Products" },
+                    { value: "GOODS", label: "Grocery / Other Products" },
+                  ]}
+                />
+                {formData.productType === "FOOD" && (
+                  <p className="text-[11px] text-emerald-700 bg-emerald-50 rounded-md px-3 py-2 ml-1">
+                    GST is applied automatically: 5% under Section 9(5), SAC 996331. Zoogno pays this GST and invoices the food.
+                  </p>
+                )}
+              </div>
+              {formData.productType === "GOODS" && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-1.5 flex flex-col">
                   <label className="text-[10px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest ml-1">
@@ -551,6 +584,7 @@ const AddProduct = () => {
                   <p className="text-[10px] text-slate-500 ml-1">Default is 18%</p>
                 </div>
               </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-1.5 flex flex-col">
                   <label className="text-[10px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest ml-1">

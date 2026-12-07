@@ -13,6 +13,7 @@ import {
   ZOOGNO_SERIES,
 } from "../../constants/finance.js";
 import { roundCurrency } from "../../utils/money.js";
+import { isFoodLine } from "../../utils/productType.js";
 
 const num = (v) => Number(v) || 0;
 
@@ -67,9 +68,10 @@ const FEE_LINES = [
 ];
 
 /**
- * The customer document for an order priced with GST on top: ZF for a restaurant order (food,
- * packaging and fees on one invoice), ZS for a goods order (fees only). Returns null when the
- * order gets none: priced before the switch, or a goods order without fees.
+ * The customer document for an order priced with GST on top: ZF for an order with food (the food
+ * lines, packaging and all the fees on one invoice; any goods on the same order are on the
+ * seller's own invoice), ZS for a goods-only order (fees only). Returns null when the order gets
+ * none: priced before the switch, or a goods order without fees.
  *
  * @param gstConfig  SAC codes (deliveryFeeSac, handlingFeeSac, platformFeeSac)
  */
@@ -83,6 +85,7 @@ export function buildCustomerDocument(order, { supplierStateCode, posCode, gstCo
   if (restaurant) {
     const items = Array.isArray(order.items) ? order.items : [];
     items.forEach((item, index) => {
+      if (!isFoodLine(bd, index)) return; // goods: the seller invoices it
       const frozen = bd.lineItems?.[index] || {};
       const discount = roundCurrency(num(frozen.gstDiscountShare));
       const taxable = roundCurrency(num(frozen.gstTaxableValue));

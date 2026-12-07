@@ -4,6 +4,7 @@
  * The bill is never calculated here: it is assembled from the documents already issued for the
  * order, so what is printed always matches what was reported.
  *   Restaurant order (Section 9(5)): Zoogno's ZF tax invoice - food, packaging and fees.
+ *   Food + goods from one seller: the ZF invoice + the seller's own invoice for the goods.
  *   Goods order: the seller's own invoice for the goods + Zoogno's ZS invoice for the fees.
  * Only orders priced with GST added at checkout have these documents. For older orders the bill
  * is reported unavailable and the apps keep their existing invoice PDFs.
@@ -195,7 +196,10 @@ export function buildBill({ order, seller = null, settings = {}, gstConfig = {},
   const zoognoName = gstConfig.zoognoLegalName || settings.companyName || "Zoogno";
   const sections = [];
   if (restaurant) {
+    // Food, packaging and fees on Zoogno's ZF; any goods on the same order follow on the
+    // seller's own invoice (product type per line, utils/productType.js).
     if (zoognoDoc) sections.push(zoognoSection(zoognoDoc, { zoognoName }));
+    if (sellerInvoice) sections.push(sellerSection(sellerInvoice));
   } else {
     if (sellerInvoice) sections.push(sellerSection(sellerInvoice));
     if (zoognoDoc) sections.push(zoognoSection(zoognoDoc, { zoognoName }));
@@ -220,6 +224,9 @@ export function buildBill({ order, seller = null, settings = {}, gstConfig = {},
     footnotes.push(
       `GST on food and packaging is paid by ${zoognoName} as the e-commerce operator under Section 9(5) of the CGST Act, 2017.`,
     );
+    if (sellerInvoice) {
+      footnotes.push("Grocery and other products on this order are supplied and invoiced by the seller.");
+    }
   }
   if (sections.some((s) => s.role === "SELLER" && !s.showTax)) {
     footnotes.push("Goods are supplied by a seller not registered under GST: no GST is charged on them.");
@@ -232,7 +239,7 @@ export function buildBill({ order, seller = null, settings = {}, gstConfig = {},
     available: true,
     orderId: order.orderId,
     orderDate: order.createdAt,
-    type: restaurant ? "RESTAURANT" : "GOODS",
+    type: restaurant ? (sellerInvoice ? "MIXED" : "RESTAURANT") : "GOODS",
     title: "TAX INVOICE",
     cancelled: sections.every((s) => s.status === INVOICE_STATUS.CANCELLED),
     brand: { name: settings.appName || zoognoName, logoUrl: settings.logoUrl || "" },

@@ -974,7 +974,7 @@ export const markOnTheSpotReturn = async (req, res) => {
             });
         }
 
-        const discountRefund = computeProportionalDiscountRefund(order, grossReturnValue);
+        const discountRefund = computeProportionalDiscountRefund(order, grossReturnValue, selectedItems);
         const refundAmount = discountRefund.customerRefundAmount;
 
         // Add to returnItems array without overriding existing

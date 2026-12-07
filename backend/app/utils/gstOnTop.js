@@ -2,9 +2,10 @@
  * GST added ON TOP of the price at checkout (client decision of 2026-12-07), switched on by
  * Admin > GST Config (gstOnTopEnabled, optional gstOnTopFrom cut-over):
  *
- *  - Restaurant orders: Zoogno pays 5% GST on the food under CGST Section 9(5). Menu prices
- *    exclude GST, so the 5% is added to the bill. The taxable value is the food after ALL
- *    discounts (seller- and Zoogno-funded), plus the restaurant's packaging charge.
+ *  - Food (product type FOOD, utils/productType.js): Zoogno pays 5% GST under CGST Section 9(5).
+ *    Menu prices exclude GST, so the 5% is added to the bill. The taxable value is the food after
+ *    ALL discounts (seller- and Zoogno-funded; on an order that also has goods, the food's share
+ *    of them), plus the restaurant's packaging charge.
  *  - Every order: GST (18% by default) is added to the delivery, surge, handling and platform fees.
  *  - Goods prices stay GST-inclusive, as before.
  *
@@ -21,6 +22,7 @@ import {
   SELLER_BUSINESS_TYPE,
 } from "../constants/finance.js";
 import { roundCurrency } from "./money.js";
+import { isFoodLineItem } from "./productType.js";
 
 export const DEFAULT_RESTAURANT_GST_RATE = 5;
 export const DEFAULT_RESTAURANT_SAC = "996331";
@@ -181,14 +183,22 @@ export function finalizeBreakdownTotals(breakdown) {
 
   if (onTop && bd.section95?.applicable) {
     const lineItems = Array.isArray(bd.lineItems) ? bd.lineItems : [];
+    // Only the food lines; goods lines keep the seller's GST-inclusive figures (lineGst.js).
+    const foodLines = lineItems.filter(isFoodLineItem);
+    const foodValue = foodLines.reduce((sum, line) => sum + num(line.itemSubtotal), 0);
+    const allValue = lineItems.reduce((sum, line) => sum + num(line.itemSubtotal), 0);
+    // Order-level discounts are shared between food and goods in proportion to their value.
+    const foodDiscount = foodLines.length === lineItems.length || allValue <= 0
+      ? num(bd.discountTotal)
+      : roundCurrency((num(bd.discountTotal) * foodValue) / allValue);
     const s95 = computeSection95({
-      lineItems,
-      discount: bd.discountTotal,
+      lineItems: foodLines,
+      discount: foodDiscount,
       packagingCharge: bd.packagingCharge,
       gstRate: bd.section95.gstRate,
       sac: bd.section95.sac,
     });
-    lineItems.forEach((line, index) => Object.assign(line, s95.lines[index]));
+    foodLines.forEach((line, index) => Object.assign(line, s95.lines[index]));
     const { lines, ...block } = s95;
     bd.section95 = block;
     taxTotal += s95.gstAmount;

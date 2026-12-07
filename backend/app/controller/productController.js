@@ -14,6 +14,10 @@ import { computeCommissionGstAmount } from "../services/finance/orderFinanceServ
 import getPagination from "../utils/pagination.js";
 import { computeSellerTcs } from "../utils/sellerTcs.js";
 import Seller from "../models/seller.js";
+import { getGstConfig } from "../services/gst/gstConfigService.js";
+import { gstOnTopSettings } from "../utils/gstOnTop.js";
+import { goodsTaxProfile, normalizeProductType, productTypeOf } from "../utils/productType.js";
+import { PRODUCT_TYPE } from "../constants/finance.js";
 import {
   parseCustomerCoordinates,
   getNearbySellerIdsForCustomer,
@@ -224,6 +228,71 @@ const RESTRICTED_MODERATION_FIELDS = [
   "approvalNote",
   "lastSubmittedByRole",
 ];
+
+const HSN_PATTERN = /^(d{4}|d{6}|d{8})$/;
+
+function productTypeError(message) {
+  const err = new Error(message);
+  err.statusCode = 400;
+  return err;
+}
+
+/**
+ * Product type rules, on create and update (client decision of 2026-12-07):
+ *  FOOD   GST rate and SAC come from Admin > GST Config (5%, 996331 by default) under Section 9(5);
+ *         whatever the form sent for them is replaced.
+ *  GOODS  the seller's own HSN (4, 6 or 8 digits) and GST rate.
+ * A product with no type yet (saved before the field existed) keeps its HSN and rate untouched
+ * until a type is chosen; for tax it follows its seller's business type (utils/productType.js).
+ *
+ * @param productData  the incoming fields (modified in place)
+ * @param existing     the stored product, on update
+ */
+async function applyProductTypeRules(productData, { existing = null, sellerId = null } = {}) {
+  const sent = Object.prototype.hasOwnProperty.call(productData, "productType");
+  let type = null;
+  if (sent) {
+    type = normalizeProductType(productData.productType);
+    if (!type) throw productTypeError("Choose a product type: Food Products, or Grocery / Other Products");
+  } else if (existing) {
+    type = normalizeProductType(existing.productType);
+  } else {
+    const seller = sellerId
+      ? await Seller.findById(sellerId).select(SELLER_TAX_PROFILE_FIELDS).lean()
+      : null;
+    type = productTypeOf(null, taxProfileForSeller(seller));
+  }
+  if (!type) {
+    delete productData.productType;
+    return;
+  }
+  productData.productType = type;
+
+  if (type === PRODUCT_TYPE.FOOD) {
+    const { restaurantSac, restaurantGstRate } = gstOnTopSettings(await getGstConfig());
+    productData.hsnCode = restaurantSac;
+    productData.gstRate = restaurantGstRate;
+    return;
+  }
+
+  // An edit that touches neither the type nor the HSN leaves a goods product's HSN as stored.
+  if (!sent && productData.hsnCode === undefined && productData.gstRate === undefined) return;
+  const hsn = String(productData.hsnCode ?? existing?.hsnCode ?? "").trim();
+  // A product moved from food to goods still carries the restaurant SAC: it needs a real HSN.
+  if (!HSN_PATTERN.test(hsn) || hsn.startsWith("9963")) {
+    throw productTypeError("Enter the product's HSN code (4, 6 or 8 digits)");
+  }
+  productData.hsnCode = hsn;
+  if (productData.gstRate !== undefined && productData.gstRate !== "") {
+    const rate = Number(productData.gstRate);
+    if (!Number.isFinite(rate) || rate < 0 || rate > 28) {
+      throw productTypeError("GST rate must be between 0 and 28%");
+    }
+    productData.gstRate = rate;
+  } else if (!existing) {
+    throw productTypeError("Choose the product's GST rate");
+  }
+}
 
 function stripRestrictedModerationFields(payload = {}) {
   for (const field of RESTRICTED_MODERATION_FIELDS) {
@@ -518,7 +587,7 @@ export const getProducts = async (req, res) => {
     const sortQuery = sortMap[String(sort || "newest").toLowerCase()] || sortMap.newest;
 
     const PRODUCT_LIST_SELECT =
-      "name slug description sku price salePrice stock gstRate hsnCode upcNumber brand weight tags mainImage galleryImages headerId categoryId subcategoryId sellerId shelfLife countryOfOrigin fssaiLicense foodPreference customerCare status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured isReturnable isOutOfStock returnWindow variants createdAt";
+      "name slug description sku price salePrice stock gstRate hsnCode productType upcNumber brand weight tags mainImage galleryImages headerId categoryId subcategoryId sellerId shelfLife countryOfOrigin fssaiLicense foodPreference customerCare status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured isReturnable isOutOfStock returnWindow variants createdAt";
 
     // With a text query the customer gets relevance order, unless they explicitly chose another
     // sort (price, name...). The apps send "newest" as a default, so that counts as "no choice".
@@ -687,7 +756,7 @@ export const getSellerProducts = async (req, res) => {
     ] = await Promise.all([
       Product.find(query)
         .select(
-          "name slug description sku price salePrice stock lowStockAlert gstRate hsnCode upcNumber brand weight tags mainImage galleryImages headerId categoryId subcategoryId sellerId shelfLife countryOfOrigin fssaiLicense foodPreference customerCare status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured isReturnable isOutOfStock returnWindow variants createdAt",
+          "name slug description sku price salePrice stock lowStockAlert gstRate hsnCode productType upcNumber brand weight tags mainImage galleryImages headerId categoryId subcategoryId sellerId shelfLife countryOfOrigin fssaiLicense foodPreference customerCare status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured isReturnable isOutOfStock returnWindow variants createdAt",
         )
         .populate("headerId", "name")
         .populate("categoryId", "name")
@@ -840,6 +909,13 @@ export const createProduct = async (req, res) => {
       return handleResponse(res, 400, "Product name is required");
     }
 
+    try {
+      await applyProductTypeRules(productData, { sellerId: productData.sellerId });
+    } catch (typeErr) {
+      if (typeErr.statusCode === 400) return handleResponse(res, 400, typeErr.message);
+      throw typeErr;
+    }
+
 
 
     productData.description =
@@ -969,6 +1045,13 @@ export const updateProduct = async (req, res) => {
 
     if (!product) {
       return handleResponse(res, 404, "Product not found or unauthorized");
+    }
+
+    try {
+      await applyProductTypeRules(productData, { existing: product, sellerId: product.sellerId });
+    } catch (typeErr) {
+      if (typeErr.statusCode === 400) return handleResponse(res, 400, typeErr.message);
+      throw typeErr;
     }
 
     try {
@@ -1153,7 +1236,7 @@ export const getProductById = async (req, res) => {
       async () =>
         Product.findById(id)
           .select(
-            "name slug description sku price salePrice stock lowStockAlert gstRate hsnCode upcNumber brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId shelfLife countryOfOrigin fssaiLicense foodPreference customerCare status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured isReturnable isOutOfStock returnWindow variants createdAt",
+            "name slug description sku price salePrice stock lowStockAlert gstRate hsnCode productType upcNumber brand weight mainImage galleryImages headerId categoryId subcategoryId sellerId shelfLife countryOfOrigin fssaiLicense foodPreference customerCare status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured isReturnable isOutOfStock returnWindow variants createdAt",
           )
           .populate("headerId", "name")
           .populate("categoryId", "name")
@@ -1268,7 +1351,7 @@ export const getModerationProducts = async (req, res) => {
       await Promise.all([
         Product.find(moderatedQuery)
           .select(
-            "name slug description sku price salePrice stock lowStockAlert gstRate hsnCode upcNumber brand weight tags mainImage galleryImages headerId categoryId subcategoryId sellerId shelfLife countryOfOrigin fssaiLicense foodPreference customerCare status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured isReturnable isOutOfStock returnWindow variants createdAt",
+            "name slug description sku price salePrice stock lowStockAlert gstRate hsnCode productType upcNumber brand weight tags mainImage galleryImages headerId categoryId subcategoryId sellerId shelfLife countryOfOrigin fssaiLicense foodPreference customerCare status approvalStatus approvalRequestedAt approvalReviewedAt approvalReviewedBy approvalNote lastSubmittedByRole isFeatured isReturnable isOutOfStock returnWindow variants createdAt",
           )
           .populate("headerId", "name")
           .populate("categoryId", "name")
@@ -1410,7 +1493,7 @@ export const rejectProduct = async (req, res) => {
 ================================ */
 export const getSettlementPreview = async (req, res) => {
   try {
-    const { price, salePrice, headerId, categoryId, subcategoryId, gstRate, hsnCode } = req.body;
+    const { price, salePrice, headerId, categoryId, subcategoryId, gstRate, hsnCode, productType } = req.body;
     const effectivePrice = Number(salePrice) > 0 ? Number(salePrice) : Number(price);
 
     if (!effectivePrice || effectivePrice <= 0) {
@@ -1475,9 +1558,17 @@ export const getSettlementPreview = async (req, res) => {
     const seller = taxProfileForSeller(
       await Seller.findById(req.user.id).select(SELLER_TAX_PROFILE_FIELDS).lean(),
     );
+    // Food is Zoogno's Section 9(5) supply (no TCS); with GST on top a restaurant's goods are its
+    // own Section 52 supply (utils/productType.js).
+    const onTop = gstOnTopSettings(effectiveSettings.gstConfig);
+    const food = (normalizeProductType(productType) || productTypeOf(null, seller)) === PRODUCT_TYPE.FOOD;
     const { tcsRate, tcsAmount } = computeSellerTcs({
-      lineItems: [{ itemSubtotal: effectivePrice, gstRate: gstRate ?? 18, hsnCode }],
-      seller,
+      lineItems: [{
+        itemSubtotal: effectivePrice,
+        gstRate: food ? onTop.restaurantGstRate : gstRate ?? 18,
+        hsnCode: food ? onTop.restaurantSac : hsnCode,
+      }],
+      seller: onTop.enabled ? goodsTaxProfile(seller) : seller,
       gstConfig: effectiveSettings.gstConfig,
     });
 
