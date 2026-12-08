@@ -305,7 +305,12 @@ const fitPageScript = (paperMm) => `<script>(function () {
   function fit() {
     // The bill's own bottom edge - not the window, which may be taller than the slip.
     var px = document.body.getBoundingClientRect().bottom + (window.scrollY || 0);
-    var mm = Math.ceil((px * 25.4) / 96) + 2;
+    var total = Math.ceil((px * 25.4) / 96) + 2;
+    // A page can be at most 5000 mm (the PDF limit). A longer slip is split into equal pages,
+    // each just long enough (with room for the browser to move a line to the next page), so
+    // the printer never feeds blank paper.
+    var pages = Math.ceil(total / 5000);
+    var mm = pages === 1 ? total : Math.ceil(total / pages) + 20;
     document.getElementById('bill-page-size').textContent = '@page { size: ${paperMm}mm ' + mm + 'mm; margin: 0; }';
     return mm;
   }

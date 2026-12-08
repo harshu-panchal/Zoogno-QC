@@ -50,7 +50,7 @@ import BasketManualSelectModal from '../components/BasketManualSelectModal';
 import { generateInvoicePdf } from '@/shared/utils/invoiceGenerator';
 import { generateAdminInvoicePdf } from '@/shared/utils/adminInvoiceGenerator';
 import BillPrintButtons from '@/shared/invoice/BillPrintButtons';
-import { fetchOrderBill, printBillHtml } from '@/shared/invoice/printBill';
+import { fetchOrderBill, printBillHtml, printPdfDoc } from '@/shared/invoice/printBill';
 import { isGstOnTop } from '@/shared/utils/orderGst';
 import { useSettings } from '@core/context/SettingsContext';
 import { generateBagQRDataURL } from '@/shared/utils/qrBagUtils';
@@ -824,8 +824,7 @@ const Orders = () => {
                 // Admin Invoice
                 await generateAdminInvoicePdf(order, settings, true, doc);
             }
-            doc.save(`Bulk_Invoices_${new Date().toISOString().slice(0, 10)}.pdf`);
-            showToast("Bulk invoices printed successfully", "success");
+            await printPdfDoc(doc, `Bulk_Invoices_${new Date().toISOString().slice(0, 10)}.pdf`);
         } catch (error) {
             console.error("Failed to generate bulk invoices", error);
             showToast("Failed to generate bulk invoices", "error");
@@ -1187,6 +1186,7 @@ const Orders = () => {
                                                                             orderId={order.id || order._id}
                                                                             formats={['80mm']}
                                                                             allowIssue
+                                                                            confirmIssue={false}
                                                                             label={null}
                                                                             buttonClassName="px-2 py-1 text-[11px]"
                                                                         />
@@ -1207,15 +1207,21 @@ const Orders = () => {
                                                                     onClick={async (e) => {
                                                                         e.stopPropagation();
                                                                         try {
-                                                                            const res = await sellerApi.getLabelData(order.id);
-                                                                            const labelData = res.data?.data || {};
-                                                                            generateInvoicePdf(order, settings, false, null, labelData.bagId, labelData.basketId);
+                                                                            let labelData = {};
+                                                                            try {
+                                                                                const res = await sellerApi.getLabelData(order.id);
+                                                                                labelData = res.data?.data || {};
+                                                                            } catch {
+                                                                                /* print without bag/basket ids */
+                                                                            }
+                                                                            const pdf = await generateInvoicePdf(order, settings, true, null, labelData.bagId, labelData.basketId);
+                                                                            await printPdfDoc(pdf, `Invoice_${order.id}.pdf`);
                                                                         } catch (err) {
-                                                                            generateInvoicePdf(order, settings);
+                                                                            showToast("Could not print the invoice", "error");
                                                                         }
                                                                     }}
                                                                     className="p-1.5 hover:bg-white hover:text-brand-600 rounded-lg transition-all text-slate-600 shadow-sm ring-1 ring-slate-100"
-                                                                    title="Download Invoice"
+                                                                    title="Print Invoice"
                                                                 >
                                                                     <HiOutlinePrinter className="h-4 w-4" />
                                                                 </button>
@@ -1430,12 +1436,20 @@ const Orders = () => {
                                                     orderId={selectedOrder.id || selectedOrder._id}
                                                     formats={['80mm', '58mm', 'a4']}
                                                     allowIssue
+                                                    confirmIssue={false}
                                                     label={null}
                                                     buttonClassName="px-2 py-1 text-[11px]"
                                                 />
                                             ) : (
                                             <button
-                                                onClick={() => generateInvoicePdf(selectedOrder, settings, false, null, linkedBag, linkedBasket)}
+                                                onClick={async () => {
+                                                    try {
+                                                        const pdf = await generateInvoicePdf(selectedOrder, settings, true, null, linkedBag, linkedBasket);
+                                                        await printPdfDoc(pdf, `Invoice_${selectedOrder.id}.pdf`);
+                                                    } catch {
+                                                        showToast("Could not print the invoice", "error");
+                                                    }
+                                                }}
                                                 className="p-2 hover:bg-brand-50 hover:text-brand-600 rounded-xl transition-colors text-slate-500 shadow-sm ring-1 ring-slate-200"
                                                 title="Download Invoice"
                                             >

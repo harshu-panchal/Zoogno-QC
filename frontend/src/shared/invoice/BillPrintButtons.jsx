@@ -15,6 +15,7 @@ import { downloadBillPdf, fetchOrderBill, printBillHtml } from './printBill';
  *   orderId     order id (ORD-...)
  *   formats     paper sizes offered, first one selected; default all three
  *   allowIssue  seller/admin: before pickup, issue the invoice so it can be printed
+ *   confirmIssue  ask before issuing it (default); false: Print issues and prints in one click
  *   label       text before the controls (null for none)
  *   className   wrapper classes; buttonClassName per button
  */
@@ -25,17 +26,38 @@ const REASON = {
     LEGACY_ORDER: 'This order uses the older invoice format.',
 };
 
+// The paper size last chosen on this device, so Print goes straight to the usual printer.
+const FORMAT_KEY = 'zoogno.billFormat';
+const readSavedFormat = (formats) => {
+    try {
+        const saved = window.localStorage.getItem(FORMAT_KEY);
+        return formats.includes(saved) ? saved : formats[0];
+    } catch {
+        return formats[0];
+    }
+};
+
 const BillPrintButtons = ({
     orderId,
     formats = ['a4', '80mm', '58mm'],
     allowIssue = false,
+    confirmIssue = true,
     className,
     buttonClassName,
     label = 'Bill',
 }) => {
     const { showToast } = useToast();
-    const [format, setFormat] = useState(formats[0]);
+    const [format, setFormatState] = useState(() => readSavedFormat(formats));
     const [busy, setBusy] = useState(null); // 'print' | 'pdf'
+
+    const setFormat = (f) => {
+        setFormatState(f);
+        try {
+            window.localStorage.setItem(FORMAT_KEY, f);
+        } catch {
+            /* private mode: the choice just isn't remembered */
+        }
+    };
 
     const run = async (action) => {
         if (busy) return;
@@ -43,10 +65,13 @@ const BillPrintButtons = ({
         try {
             let bill = await fetchOrderBill(orderId);
             if (!bill.available && bill.canIssue && allowIssue) {
-                const ok = window.confirm(
-                    'The tax invoice for this order has not been issued yet. Issue it now? Its number is final once issued.',
-                );
-                if (!ok) return;
+                // confirmIssue=false (seller): clicking Print is the decision to issue the invoice.
+                if (
+                    confirmIssue &&
+                    !window.confirm('The tax invoice for this order has not been issued yet. Issue it now? Its number is final once issued.')
+                ) {
+                    return;
+                }
                 bill = await fetchOrderBill(orderId, { issue: true });
             }
             if (!bill.available) {

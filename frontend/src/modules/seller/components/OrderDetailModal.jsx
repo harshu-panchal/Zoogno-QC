@@ -26,6 +26,7 @@ import OrderBasketScannerModal from './OrderBasketScannerModal';
 import BasketManualSelectModal from './BasketManualSelectModal';
 import { generateInvoicePdf } from '@/shared/utils/invoiceGenerator';
 import BillPrintButtons from '@/shared/invoice/BillPrintButtons';
+import { printPdfDoc } from '@/shared/invoice/printBill';
 import { isGstOnTop } from '@/shared/utils/orderGst';
 import { generateBagQRDataURL } from '@/shared/utils/qrBagUtils';
 import { useSettings } from '@core/context/SettingsContext';
@@ -304,14 +305,22 @@ const OrderDetailModal = ({ order, isOpen, onClose, onStatusUpdate, onRefresh })
                                             orderId={localOrder.id || localOrder._id}
                                             formats={['80mm', '58mm', 'a4']}
                                             allowIssue
+                                            confirmIssue={false}
                                             label={null}
                                             buttonClassName="px-2 py-1 text-[11px]"
                                         />
                                     ) : (
                                     <button
-                                        onClick={() => generateInvoicePdf(localOrder, settings, false, null, linkedBag, linkedBasket)}
+                                        onClick={async () => {
+                                            try {
+                                                const pdf = await generateInvoicePdf(localOrder, settings, true, null, linkedBag, linkedBasket);
+                                                await printPdfDoc(pdf, `Invoice_${localOrder.id || localOrder._id}.pdf`);
+                                            } catch (err) {
+                                                console.error('Could not print the invoice', err);
+                                            }
+                                        }}
                                         className="p-2 hover:bg-brand-50 hover:text-brand-600 rounded-xl transition-colors text-slate-500 shadow-sm ring-1 ring-slate-200"
-                                        title="Download Invoice"
+                                        title="Print Invoice"
                                     >
                                         <HiOutlinePrinter className="h-4 w-4 sm:h-5 sm:w-5" />
                                     </button>
