@@ -101,6 +101,7 @@ function renderA4(bill) {
           <div class="brand-name">${esc(bill.brand?.name)}</div>
           <div class="muted">${esc(bill.zoogno?.legalName)}</div>
           ${bill.zoogno?.gstin ? `<div class="muted">GSTIN ${esc(bill.zoogno.gstin)}</div>` : ''}
+          ${bill.zoogno?.fssai ? `<div class="muted">FSSAI Lic. No. ${esc(bill.zoogno.fssai)}</div>` : ''}
           ${bill.zoogno?.address ? `<div class="muted">${esc(bill.zoogno.address)}</div>` : ''}
         </div>
       </div>
@@ -231,6 +232,7 @@ function renderThermal(bill) {
       <div class="brand">${esc(bill.brand?.name)}</div>
       <div class="meta">${esc(bill.zoogno?.legalName)}</div>
       ${bill.zoogno?.gstin ? `<div class="meta">GSTIN ${esc(bill.zoogno.gstin)}</div>` : ''}
+      ${bill.zoogno?.fssai ? `<div class="meta">FSSAI ${esc(bill.zoogno.fssai)}</div>` : ''}
       ${bill.zoogno?.address ? `<div class="meta">${esc(bill.zoogno.address)}</div>` : ''}
       <div class="title">${esc(bill.title)}</div>
     </div>

@@ -23,6 +23,7 @@ import User from "../../models/customer.js";
 import { escapeRegExp } from "../admin/shared/sellerAdminUtils.js";
 import logger from "../logger.js";
 import { getGstConfig, stateCodeFromGstin, stateNameFromCode } from "./gstConfigService.js";
+import { resolveSellerFssai } from "./fssaiService.js";
 import {
   SUPPLY_KIND,
   deliveryStateCodeOf,
@@ -214,7 +215,7 @@ export async function issueZoognoCustomerDocument(orderOrId, { trigger = INVOICE
       customerStateCode: deliveryStateCode || "",
       customerPincode: order.address?.pincode || "",
       sellerGstin: order.paymentBreakdown?.sellerTaxProfile?.gstin || null,
-      sellerFssai: ctx.seller?.fssaiNumber || null,
+      sellerFssai: (await resolveSellerFssai(ctx.seller, order)) || null,
       customerId: order.customer,
       customerName: ctx.customer?.name || "",
       paymentMode: order.paymentMode || null,

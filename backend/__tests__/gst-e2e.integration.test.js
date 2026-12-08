@@ -113,6 +113,7 @@ run("GST end to end (real database)", () => {
       appName: "Zoogno",
       address: "Plot 7, Patia, Bhubaneswar",
       pinCode: "751024",
+      fssaiLicense: "10019022000111",
       gstConfig: {
         zoognoGstin: gstin("21", "AAACZ1234M"),
         zoognoLegalName: "Zoogno Technologies Private Limited",
@@ -417,6 +418,9 @@ run("GST end to end (real database)", () => {
 
     const bill = await getBillForOrder(order.orderId, { userId: String(ids.customer), role: "customer" });
     expect(bill.type).toBe("MIXED");
+    // Both FSSAI licences: Zoogno (settings) and the restaurant (seller profile).
+    expect(bill.zoogno.fssai).toBe("10019022000111");
+    expect(bill.merchant.fssai).toBe("22345678901234");
     expect(bill.sections.map((s) => s.role)).toEqual(["ZOOGNO", "SELLER"]);
     expect(bill.grandTotal).toBe(r2(bd.grandTotal));
     expect(sum(bill.summary, (r) => r.amount)).toBe(bill.grandTotal);

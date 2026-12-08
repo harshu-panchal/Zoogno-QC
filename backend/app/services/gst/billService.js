@@ -30,6 +30,7 @@ import { getOrderWithAccess } from "../orderQueryService.js";
 import { getGstConfig, stateNameFromCode } from "./gstConfigService.js";
 import { getZoognoCustomerDocument } from "./zoognoInvoiceService.js";
 import { displayStateName } from "../../utils/placeOfSupply.js";
+import { resolveSellerFssai } from "./fssaiService.js";
 
 const FOOD_KINDS = new Set([ZOOGNO_LINE_KIND.FOOD, ZOOGNO_LINE_KIND.PACKAGING]);
 
@@ -276,6 +277,7 @@ export function buildBill({ order, seller = null, settings = {}, gstConfig = {},
       legalName: primary.role === "ZOOGNO" ? primary.supplierName : zoognoName,
       gstin: (zoognoDoc && zoognoDoc.supplierGstin) || gstConfig.zoognoGstin || "",
       address: joinParts(settings.address, settings.pinCode),
+      fssai: settings.fssaiLicense || "",
     },
     invoice: { documentNo: primary.documentNo, issuedAt: primary.issuedAt, series: primary.series || null },
     merchant: {
@@ -283,7 +285,8 @@ export function buildBill({ order, seller = null, settings = {}, gstConfig = {},
       name: seller?.shopName || seller?.name || sellerInvoice?.sellerName || "",
       address: joinParts(seller?.address, seller?.locality, seller?.city, seller?.state, seller?.pincode),
       gstin: sellerGstin,
-      fssai: seller?.fssaiNumber || "",
+      // Food sellers always show the line, so a missing licence is visible on the bill.
+      fssai: seller?.fssaiNumber || zoognoDoc?.sellerFssai || (restaurant ? "Not provided" : ""),
     },
     customer: {
       name: address.name || customer.name || "",
@@ -349,9 +352,10 @@ export async function getBillForOrder(orderId, { userId, role, issue = false } =
     sellerId
       ? Seller.findById(sellerId).select("name shopName address locality city state pincode fssaiNumber").lean()
       : null,
-    Setting.findOne().select("appName companyName logoUrl signatureUrl address pinCode").lean(),
+    Setting.findOne().select("appName companyName logoUrl signatureUrl address pinCode fssaiLicense").lean(),
     getGstConfig(),
   ]);
+  if (seller) seller.fssaiNumber = await resolveSellerFssai(seller, order);
 
   const bill = buildBill({ order, seller, settings: settings || {}, gstConfig, zoognoDoc, sellerInvoice });
   if (!bill.available && bill.reason === BILL_UNAVAILABLE.NOT_YET_ISSUED) {
