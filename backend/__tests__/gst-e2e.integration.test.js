@@ -51,7 +51,9 @@ const SHORT_FY = `${FY.slice(2, 4)}-${FY.slice(5)}`;
 const ids = {};
 let seq = 0;
 
-async function placeOrder(seller, { items, tip = 0, onTop = true, workflowStatus = "SELLER_ACCEPTED" } = {}) {
+const ODISHA_ADDRESS = { name: "Asha Rout", address: "12 Lane", city: "Bhubaneswar", state: "Odisha", phone: "9000000001" };
+
+async function placeOrder(seller, { items, tip = 0, onTop = true, workflowStatus = "SELLER_ACCEPTED", address = ODISHA_ADDRESS } = {}) {
   const gstConfig = { ...(await getGstConfig({ bypassCache: true })), gstOnTopEnabled: onTop };
   const breakdown = await generateOrderPaymentBreakdown({
     preHydratedItems: items.map((it) => ({
@@ -75,7 +77,7 @@ async function placeOrder(seller, { items, tip = 0, onTop = true, workflowStatus
     customer: ids.customer,
     seller: seller._id,
     items: items.map((it) => ({ product: it.product, name: it.name, quantity: it.quantity, price: it.price, hsnCode: it.hsn })),
-    address: { name: "Asha Rout", address: "12 Lane", city: "Bhubaneswar", state: "Odisha", phone: "9000000001" },
+    address,
     paymentMode: "ONLINE",
     paymentStatus: "PAID",
     payment: { method: "online", status: "completed" },
@@ -460,6 +462,59 @@ run("GST end to end (real database)", () => {
     // The customer gets back the GST added on the returned thali (5), not on the rice.
     const refund = computeProportionalDiscountRefund(withReturn, 310, withReturn.returnItems);
     expect(refund.foodGstRefunded).toBe(5);
+  });
+
+  it("customer in another State: goods and fees IGST at the delivery State, food CGST+SGST at the restaurant's", async () => {
+    // Odisha restaurant (21), customer confirmed Chhattisgarh (22) at checkout.
+    const address = {
+      name: "Ravi Sahu", address: "Station Road", city: "Mahasamund", state: "Chhattisgarh", stateCode: "22",
+      pincode: "493445", stateConfirmed: true, phone: "9000000003",
+    };
+    const food = { ...thali(), productType: "FOOD" };
+    const groceries = { ...rice(), productType: "GOODS" };
+    const order = await placeOrder(sellers.spice, { items: [food, groceries], address });
+    expect(order.address).toMatchObject({ stateCode: "22", pincode: "493445" });
+
+    const { invoice } = await issueInvoiceForOrder(order, { trigger: "DISPATCH" });
+    // The groceries: the seller's invoice, POS = delivery State, IGST.
+    expect(invoice).toMatchObject({ placeOfSupplyCode: "22", placeOfSupply: "Chhattisgarh", isInterState: true, customerPincode: "493445" });
+    expect(invoice.cgstAmount).toBe(0);
+    expect(invoice.igstAmount).toBeGreaterThan(0);
+
+    const zf = await ZoognoDocument.findOne({ orderMongoId: order._id, series: "ZF" }).lean();
+    const byKind = Object.fromEntries(zf.lines.map((l) => [l.kind, l]));
+    expect(byKind.FOOD).toMatchObject({ placeOfSupplyCode: "21", isInterState: false, igstAmount: 0 });
+    expect(byKind.PACKAGING).toMatchObject({ placeOfSupplyCode: "21", isInterState: false, igstAmount: 0 });
+    for (const k of ["DELIVERY_FEE", "PLATFORM_FEE"]) {
+      expect(byKind[k]).toMatchObject({ placeOfSupplyCode: "22", isInterState: true, cgstAmount: 0, sgstAmount: 0 });
+      expect(byKind[k].igstAmount).toBe(byKind[k].gstAmount);
+    }
+    expect(zf).toMatchObject({ isInterState: true, customerStateCode: "22", placeOfSupplyCode: "22" });
+
+    const bill = await getBillForOrder(order.orderId, { userId: String(ids.customer), role: "customer" });
+    expect(bill.placeOfSupply).toBe("Odisha (21): food & packaging; Chhattisgarh (22): charges, goods");
+    expect(bill.customer.address).toContain("493445");
+
+    const delivered = await deliver(order);
+    const rows = await GstTransaction.find({ orderId: delivered._id }).lean();
+    const s95 = rows.filter((r) => r.section === "SECTION_9_5");
+    expect(s95.every((r) => r.placeOfSupplyCode === "21" && !r.isInterState && r.igstAmount === 0)).toBe(true);
+    const goods = rows.find((r) => r.txnType === "SELLER_PRODUCT_SALE" && r.section !== "SECTION_9_5");
+    expect(goods).toMatchObject({ placeOfSupplyCode: "22", isInterState: true, customerStateCode: "22", cgstAmount: 0 });
+    expect(r2(goods.igstAmount)).toBe(r2(invoice.igstAmount));
+    const services = rows.filter((r) => r.txnType === "ZOOGNO_SERVICE_SALE");
+    expect(services.length).toBeGreaterThan(0);
+    expect(services.every((r) => r.placeOfSupplyCode === "22" && r.isInterState && r.cgstAmount === 0)).toBe(true);
+    const commission = rows.find((r) => r.txnType === "ZOOGNO_SELLER_COMMISSION");
+    expect(commission).toMatchObject({ placeOfSupplyCode: "21", isInterState: false });
+
+    // The Place of Supply report shows the Chhattisgarh supplies as inter-State.
+    const report = await generateZoognoReportJson("zoogno_place_of_supply", {});
+    const cg = report.summary.filter((r) => r.Place_Of_Supply_Code === "22");
+    expect(cg.length).toBeGreaterThan(0);
+    expect(cg.every((r) => r.Inter_Or_Intra === "Inter-State" && Number(r.CGST) === 0)).toBe(true);
+    const od = report.summary.filter((r) => r.Place_Of_Supply_Code === "21");
+    expect(od.every((r) => r.Inter_Or_Intra === "Intra-State" && Number(r.IGST) === 0)).toBe(true);
   });
 
   it("reports tie out with the ledger and the register", async () => {

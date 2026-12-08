@@ -5,25 +5,26 @@ import {
   getMapboxToken,
   mapboxForwardGeocode,
   mapboxReverseGeocode,
+  addressPartsFromFeature,
 } from "./mapboxClient.js";
 
 const GEOCODE_CACHE_TTL_SEC = () =>
   parseInt(process.env.GEOCODE_CACHE_TTL_SEC || "2592000", 10);
 
 function cacheKeyAddress(address, country) {
-  const raw = `geocode:v3:mapbox:addr:${country || ""}:${address || ""}`.toLowerCase();
+  const raw = `geocode:v4:mapbox:addr:${country || ""}:${address || ""}`.toLowerCase();
   const h = crypto.createHash("sha1").update(raw).digest("hex");
   return redisManager.buildKey("maps", "geocode", h);
 }
 
 function cacheKeyPlaceId(placeId) {
-  const raw = `geocode:v3:mapbox:pid:${placeId || ""}`.toLowerCase();
+  const raw = `geocode:v4:mapbox:pid:${placeId || ""}`.toLowerCase();
   const h = crypto.createHash("sha1").update(raw).digest("hex");
   return redisManager.buildKey("maps", "geocode", h);
 }
 
 function cacheKeyReverse(lat, lng) {
-  const raw = `geocode:v3:mapbox:rev:${lat}:${lng}`.toLowerCase();
+  const raw = `geocode:v4:mapbox:rev:${lat}:${lng}`.toLowerCase();
   const h = crypto.createHash("sha1").update(raw).digest("hex");
   return redisManager.buildKey("maps", "geocode", h);
 }
@@ -41,6 +42,10 @@ async function readCache(key) {
         formattedAddress: doc.formattedAddress,
         placeId: doc.placeId || null,
         types: Array.isArray(doc.types) ? doc.types : [],
+        city: doc.city || "",
+        state: doc.state || "",
+        stateCode: doc.stateCode || null,
+        pincode: doc.pincode || "",
       };
     }
   } catch {
@@ -62,6 +67,10 @@ async function writeCache(key, result) {
           formattedAddress: result.formattedAddress,
           placeId: result.placeId,
           types: result.types,
+          city: result.city || "",
+          state: result.state || "",
+          stateCode: result.stateCode || null,
+          pincode: result.pincode || "",
           expiresAt,
           source: "geocode-api",
         },
@@ -152,6 +161,7 @@ export async function geocodePlaceId(placeId) {
     formattedAddress: feature.place_name || "",
     placeId: feature.id || pid,
     types: Array.isArray(feature.place_type) ? feature.place_type : [],
+    ...addressPartsFromFeature(feature),
   };
   await writeCache(key, result);
   return result;

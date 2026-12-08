@@ -137,6 +137,14 @@ const REPORT_TYPES = [
     icon: "🔢",
     noTemplate: true,
   },
+  {
+    id: "zoogno_place_of_supply",
+    label: "Place of Supply Summary",
+    desc: "Every line of Zoogno's documents by place of supply (customer's or restaurant's State), inter-State (IGST) or intra-State (CGST + SGST) and rate (GSTR-1 Tables 4A / 7)",
+    color: "#7c3aed",
+    icon: "📍",
+    noTemplate: true,
+  },
   // Customer service fees (platform, delivery, surge, handling) on their own.
   {
     id: "service_fees_hsn_summary",

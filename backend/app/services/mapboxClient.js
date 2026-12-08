@@ -3,6 +3,8 @@
  * Uses MAPBOX_ACCESS_TOKEN (secret sk.* recommended).
  */
 
+import { isValidPincode, stateCodeFromIsoRegion, stateCodeFromName } from "../utils/placeOfSupply.js";
+
 const MAPBOX_BASE = "https://api.mapbox.com";
 
 export function getMapboxToken() {
@@ -94,6 +96,26 @@ export async function mapboxDirections(origin, dest, opts = {}) {
 }
 
 /**
+ * City, State and PIN code of a Mapbox geocoding feature, from its context (or the feature
+ * itself when it is the place / region / postcode). Mapbox regions carry ISO 3166-2 codes
+ * such as "IN-OR", turned into the GST state code here.
+ */
+export function addressPartsFromFeature(feature) {
+  const parts = [feature, ...(Array.isArray(feature?.context) ? feature.context : [])];
+  const pick = (prefix) => parts.find((p) => typeof p?.id === "string" && p.id.startsWith(prefix + "."));
+  const region = pick("region");
+  const postcode = pick("postcode");
+  const place = pick("place") || pick("district") || pick("locality");
+  const pin = String(postcode?.text || "").replace(/s/g, "");
+  return {
+    city: place?.text || "",
+    state: region?.text || "",
+    stateCode: stateCodeFromIsoRegion(region?.short_code) || stateCodeFromName(region?.text) || null,
+    pincode: isValidPincode(pin) ? pin : "",
+  };
+}
+
+/**
  * Forward geocode — address string.
  */
 export async function mapboxForwardGeocode(query, { country } = {}) {
@@ -125,6 +147,7 @@ export async function mapboxForwardGeocode(query, { country } = {}) {
     formattedAddress: feature.place_name || query,
     placeId: feature.id || null,
     types: Array.isArray(feature.place_type) ? feature.place_type : [],
+    ...addressPartsFromFeature(feature),
   };
 }
 
@@ -155,6 +178,7 @@ export async function mapboxReverseGeocode(lat, lng) {
     formattedAddress: feature.place_name || "",
     placeId: feature.id || null,
     types: Array.isArray(feature.place_type) ? feature.place_type : [],
+    ...addressPartsFromFeature(feature),
   };
 }
 

@@ -13,6 +13,26 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useState, useEffect, useCallback } from 'react';
+import { INDIAN_STATES, deliveryRegionProblem, stateCodeOf, stateNameOf } from '@shared/utils/indianStates';
+
+// State picker: stores the State name; an older free-text value is matched to the list.
+const StateSelect = ({ id, value, onChange }) => (
+    <select
+        id={id}
+        value={stateNameOf(stateCodeOf(value)) || ''}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+    >
+        <option value="">Select State</option>
+        {INDIAN_STATES.map((st) => (
+            <option key={st.code} value={st.name}>{st.name}</option>
+        ))}
+    </select>
+);
+
+/** Message when the State / PIN of an address is missing or does not match, else ''. */
+const addressRegionProblem = (state, pincode) =>
+    deliveryRegionProblem({ stateCode: stateCodeOf(state), pincode: String(pincode || '').trim() });
 import { toast } from 'sonner';
 import { customerApi } from '../services/customerApi';
 import { useLocation } from '../context/LocationContext';
@@ -114,12 +134,17 @@ const AddressesPage = () => {
             toast.error('Please enter the address');
             return;
         }
+        const regionProblem = addressRegionProblem(state, pincode);
+        if (regionProblem) {
+            toast.error(regionProblem);
+            return;
+        }
         const newAddr = {
             label: addForm.type.toLowerCase(),
             fullAddress: address,
             ...(landmark && { landmark }),
             ...(city && { city }),
-            ...(state && { state }),
+            ...(state && { state: stateNameOf(stateCodeOf(state)) || state }),
             ...(pincode && { pincode })
         };
         if (addForm.location) {
@@ -184,7 +209,7 @@ const AddressesPage = () => {
             address: addr.address ?? '',
             landmark: addr.landmark ?? '',
             city: addr.city ?? '',
-            state: addr.state ?? '',
+            state: stateNameOf(stateCodeOf(addr.state)) || addr.state || '',
             pincode: addr.pincode ?? '',
             location: addr.location ?? null
         });
@@ -196,6 +221,11 @@ const AddressesPage = () => {
         const address = editForm.address?.trim();
         if (!address) {
             toast.error('Please enter the address');
+            return;
+        }
+        const editRegionProblem = addressRegionProblem(editForm.state, editForm.pincode);
+        if (editRegionProblem) {
+            toast.error(editRegionProblem);
             return;
         }
         const idx = addresses.findIndex(a => (a.id === selectedAddress.id) || (a.address === selectedAddress.address && a.type === selectedAddress.type));
@@ -437,12 +467,12 @@ const AddressesPage = () => {
                             </div>
                             <div className="grid gap-2">
                                 <Label htmlFor="state">State</Label>
-                                <Input id="state" placeholder="Delhi" value={addForm.state} onChange={e => setAddForm(f => ({ ...f, state: e.target.value }))} />
+                                <StateSelect id="state" value={addForm.state} onChange={v => setAddForm(f => ({ ...f, state: v }))} />
                             </div>
                         </div>
                         <div className="grid gap-2">
                             <Label htmlFor="pincode">Pincode</Label>
-                            <Input id="pincode" placeholder="110075" value={addForm.pincode} onChange={e => setAddForm(f => ({ ...f, pincode: e.target.value }))} />
+                            <Input id="pincode" inputMode="numeric" maxLength={6} placeholder="6-digit PIN" value={addForm.pincode} onChange={e => setAddForm(f => ({ ...f, pincode: e.target.value.replace(/D/g, '').slice(0, 6) }))} />
                         </div>
                     </div>
                     <DialogFooter>
@@ -519,12 +549,12 @@ const AddressesPage = () => {
                             </div>
                             <div className="grid gap-2">
                                 <Label htmlFor="edit-state">State</Label>
-                                <Input id="edit-state" placeholder="Delhi" value={editForm.state} onChange={e => setEditForm(f => ({ ...f, state: e.target.value }))} />
+                                <StateSelect id="edit-state" value={editForm.state} onChange={v => setEditForm(f => ({ ...f, state: v }))} />
                             </div>
                         </div>
                         <div className="grid gap-2">
                             <Label htmlFor="edit-pincode">Pincode</Label>
-                            <Input id="edit-pincode" placeholder="110075" value={editForm.pincode} onChange={e => setEditForm(f => ({ ...f, pincode: e.target.value }))} />
+                            <Input id="edit-pincode" inputMode="numeric" maxLength={6} placeholder="6-digit PIN" value={editForm.pincode} onChange={e => setEditForm(f => ({ ...f, pincode: e.target.value.replace(/D/g, '').slice(0, 6) }))} />
                         </div>
                     </div>
                     <DialogFooter>

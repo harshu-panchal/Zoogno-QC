@@ -14,6 +14,7 @@ import {
 } from "../../constants/finance.js";
 import { roundCurrency } from "../../utils/money.js";
 import { isFoodLine } from "../../utils/productType.js";
+import { displayStateName } from "../../utils/placeOfSupply.js";
 
 const num = (v) => Number(v) || 0;
 
@@ -29,7 +30,16 @@ export function isInterStateSupply(supplierStateCode, posCode) {
   return Boolean(supplierStateCode && posCode && supplierStateCode !== posCode);
 }
 
-function line({ kind, description, hsnSac, taxableValue, gstRate, gstAmount, interState, extra = {} }) {
+/** Place of Supply fields stored on each line. */
+function posFields(posCode, interState) {
+  return {
+    placeOfSupplyCode: posCode || "",
+    placeOfSupply: displayStateName(posCode),
+    isInterState: Boolean(interState),
+  };
+}
+
+function line({ kind, description, hsnSac, taxableValue, gstRate, gstAmount, interState, posCode, extra = {} }) {
   const taxable = roundCurrency(num(taxableValue));
   const tax = splitGst(gstAmount, interState);
   return {
@@ -44,6 +54,7 @@ function line({ kind, description, hsnSac, taxableValue, gstRate, gstAmount, int
     gstRate: num(gstRate),
     ...tax,
     lineTotal: roundCurrency(taxable + tax.gstAmount),
+    ...posFields(posCode, interState),
     ...extra,
   };
 }
@@ -73,12 +84,23 @@ const FEE_LINES = [
  * seller's own invoice), ZS for a goods-only order (fees only). Returns null when the order gets
  * none: priced before the switch, or a goods order without fees.
  *
+ * Place of Supply is set per line: food and packaging at `foodPosCode` (the restaurant's
+ * State, IGST Act s.12(4)), the fees at `feePosCode` (the customer's delivery State,
+ * s.12(2)(b)). Each line is split into CGST+SGST or IGST against the supplier's State, so one
+ * ZF may carry both. `posCode` is the old single POS, used for any of the two not given.
+ *
  * @param gstConfig  SAC codes (deliveryFeeSac, handlingFeeSac, platformFeeSac)
  */
-export function buildCustomerDocument(order, { supplierStateCode, posCode, gstConfig = {} } = {}) {
+export function buildCustomerDocument(
+  order,
+  { supplierStateCode, posCode, foodPosCode, feePosCode, gstConfig = {} } = {},
+) {
   const bd = order?.paymentBreakdown || {};
   if (bd.gstPricingMode !== GST_PRICING_MODE.ON_TOP) return null;
-  const interState = isInterStateSupply(supplierStateCode, posCode);
+  const foodPos = foodPosCode || posCode || "";
+  const feePos = feePosCode || posCode || "";
+  const foodInterState = isInterStateSupply(supplierStateCode, foodPos);
+  const feeInterState = isInterStateSupply(supplierStateCode, feePos);
   const restaurant = Boolean(bd.section95?.applicable);
   const lines = [];
 
@@ -89,7 +111,7 @@ export function buildCustomerDocument(order, { supplierStateCode, posCode, gstCo
       const frozen = bd.lineItems?.[index] || {};
       const discount = roundCurrency(num(frozen.gstDiscountShare));
       const taxable = roundCurrency(num(frozen.gstTaxableValue));
-      const tax = splitGst(frozen.gstAmount, interState);
+      const tax = splitGst(frozen.gstAmount, foodInterState);
       lines.push({
         kind: ZOOGNO_LINE_KIND.FOOD,
         description: item.name || frozen.productName || "Item",
@@ -104,6 +126,7 @@ export function buildCustomerDocument(order, { supplierStateCode, posCode, gstCo
         gstRate: num(frozen.gstRate ?? bd.section95.gstRate),
         ...tax,
         lineTotal: roundCurrency(taxable + tax.gstAmount),
+        ...posFields(foodPos, foodInterState),
       });
     });
     if (num(bd.section95.packagingValue) > 0) {
@@ -115,7 +138,8 @@ export function buildCustomerDocument(order, { supplierStateCode, posCode, gstCo
           taxableValue: bd.section95.packagingValue,
           gstRate: bd.section95.gstRate,
           gstAmount: bd.section95.packagingGstAmount,
-          interState,
+          interState: foodInterState,
+          posCode: foodPos,
         }),
       );
     }
@@ -132,7 +156,8 @@ export function buildCustomerDocument(order, { supplierStateCode, posCode, gstCo
         taxableValue: frozen.taxableValue,
         gstRate: frozen.gstRate,
         gstAmount: frozen.gstAmount,
-        interState,
+        interState: feeInterState,
+        posCode: feePos,
       }),
     );
   }
@@ -140,7 +165,8 @@ export function buildCustomerDocument(order, { supplierStateCode, posCode, gstCo
   if (lines.length === 0) return null;
   return {
     series: restaurant ? ZOOGNO_SERIES.RESTAURANT_ORDER : ZOOGNO_SERIES.ORDER_FEES,
-    isInterState: interState,
+    // Any IGST line makes the document (partly) inter-State.
+    isInterState: lines.some((l) => l.isInterState),
     lines,
     ...totalsFromLines(lines),
   };
@@ -175,6 +201,7 @@ export function buildCommissionDocument(order, { supplierStateCode, posCode, gst
       gstRate,
       gstAmount,
       interState,
+      posCode,
     }),
   ];
   return {
@@ -208,7 +235,7 @@ export function buildReturnCreditLines(original, order, returnItems = []) {
     if (quantity <= 0) continue;
     const ratio = quantity / ordered;
     const part = (v) => roundCurrency(num(v) * ratio);
-    const tax = splitGst(part(orig.gstAmount), num(orig.igstAmount) > 0);
+    const tax = splitGst(part(orig.gstAmount), orig.isInterState ?? num(orig.igstAmount) > 0);
     const taxable = part(orig.taxableValue);
     out.push({
       ...orig,

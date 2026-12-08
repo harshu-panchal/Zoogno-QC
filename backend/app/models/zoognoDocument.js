@@ -47,6 +47,11 @@ const lineSchema = new mongoose.Schema(
     igstAmount: Number,
     gstAmount: Number,
     lineTotal: Number, // taxable value + GST
+    // Place of Supply of this line: food/packaging follow the restaurant State, fees the
+    // customer's delivery State, so one ZF can mix CGST+SGST and IGST lines.
+    placeOfSupply: String,
+    placeOfSupplyCode: String,
+    isInterState: Boolean,
   },
   { _id: false },
 );
@@ -85,6 +90,10 @@ const zoognoDocumentSchema = new mongoose.Schema(
     sellerFssai: String,
     customerId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     customerName: String,
+    // Delivery State / PIN the customer confirmed (empty on orders placed before capture)
+    customerState: String,
+    customerStateCode: String,
+    customerPincode: String,
     paymentMode: String,
 
     // Amounts (INR)

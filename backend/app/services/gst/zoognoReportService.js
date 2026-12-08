@@ -105,6 +105,20 @@ function addInto(target, values) {
   return target;
 }
 
+/**
+ * Place of Supply of one line: its own (food at the restaurant's State, fees at the customer's)
+ * or, on documents issued before lines carried one, the document's.
+ */
+export function linePlaceOfSupply(line, doc) {
+  const code = line?.placeOfSupplyCode || doc?.placeOfSupplyCode || "";
+  const name = line?.placeOfSupplyCode ? line.placeOfSupply || "" : doc?.placeOfSupply || "";
+  const interState =
+    typeof line?.isInterState === "boolean"
+      ? line.isInterState
+      : num(line?.igstAmount) > 0 || (num(line?.gstAmount) === 0 && Boolean(doc?.isInterState));
+  return { code, name, interState };
+}
+
 // ── 1. Documents issued (GSTR-1 Table 13) ────────────────────────────────────
 
 export function buildDocumentsIssued(docs = []) {
@@ -176,19 +190,20 @@ export function buildSection95(docs = []) {
     for (const l of d.lines || []) {
       if (!S95_KINDS.has(l.kind)) continue;
       const v = signed(l, sign);
+      const pos = linePlaceOfSupply(l, d);
       rows.push([
         d.financialYear, period, d.docType, d.documentNo, fmtDate(d.issuedAt), d.originalDocumentNo || "",
         d.orderRefId || "", d.sellerName || "", d.sellerGstin || "", registered ? "Registered" : "Unregistered",
-        "B2C", d.placeOfSupply || "", d.placeOfSupplyCode || "", l.kind === ZOOGNO_LINE_KIND.FOOD ? "Food" : "Packaging",
+        "B2C", pos.name, pos.code, l.kind === ZOOGNO_LINE_KIND.FOOD ? "Food" : "Packaging",
         l.description || "", l.hsnSac || "", num(l.quantity) * sign, amt(v.taxableValue), num(l.gstRate),
         amt(v.cgstAmount), amt(v.sgstAmount), amt(v.igstAmount), amt(v.gstAmount),
         amt(roundCurrency(num(l.lineTotal) * sign)),
       ]);
       // Registered restaurants are reported per GSTIN; unregistered ones together.
-      const key = [period, registered ? "R" : "U", registered ? d.sellerGstin : "", d.placeOfSupplyCode || "", num(l.gstRate)].join("|");
+      const key = [period, registered ? "R" : "U", registered ? d.sellerGstin : "", pos.code, num(l.gstRate)].join("|");
       const g = groups.get(key) || {
         period, registered, gstin: registered ? d.sellerGstin : "", name: registered ? d.sellerName || "" : "",
-        pos: d.placeOfSupply || "", posCode: d.placeOfSupplyCode || "", rate: num(l.gstRate), values: {},
+        pos: pos.name, posCode: pos.code, rate: num(l.gstRate), values: {},
       };
       addInto(g.values, v);
       groups.set(key, g);
@@ -325,6 +340,68 @@ export function buildHsnSummary(docs = [], { lineKinds = null } = {}) {
   };
 }
 
+// ── 5. Place of Supply summary (GSTR-1 Tables 4A / 7, inter vs intra-State) ──
+
+/**
+ * Every line of Zoogno's documents by tax period, B2B/B2C, Place of Supply, inter- or
+ * intra-State and rate: the figures GSTR-1 asks per State. A ZF with food at the restaurant's
+ * State and fees at the customer's falls into two rows. Credit notes reduce their period.
+ */
+export function buildPlaceOfSupplySummary(docs = []) {
+  const groups = new Map();
+  const total = {};
+  const register = [];
+  for (const d of docs) {
+    const sign = documentSign(d);
+    if (sign === 0) continue;
+    const supplyType = d.supplyType === "B2B" ? "B2B" : "B2C";
+    const period = taxPeriodOf(d.issuedAt);
+    for (const l of d.lines || []) {
+      const pos = linePlaceOfSupply(l, d);
+      const v = signed(l, sign);
+      register.push([
+        period, d.series, d.docType, d.documentNo, fmtDate(d.issuedAt), d.orderRefId || "", supplyType,
+        l.kind, d.supplierStateCode || "", pos.name, pos.code, pos.interState ? "Inter-State" : "Intra-State",
+        num(l.gstRate), amt(v.taxableValue), amt(v.igstAmount), amt(v.cgstAmount), amt(v.sgstAmount), amt(v.gstAmount),
+      ]);
+      const key = [period, supplyType, pos.code, pos.interState ? "I" : "L", num(l.gstRate)].join("|");
+      const g = groups.get(key) || {
+        period, supplyType, pos: pos.name, posCode: pos.code, inter: pos.interState, rate: num(l.gstRate), lines: 0, values: {},
+      };
+      g.lines += sign;
+      addInto(g.values, v);
+      groups.set(key, g);
+      addInto(total, v);
+    }
+  }
+  const rows = [...groups.values()]
+    .sort((a, b) => a.period.localeCompare(b.period) || a.supplyType.localeCompare(b.supplyType) ||
+      a.posCode.localeCompare(b.posCode) || a.rate - b.rate)
+    .map((g) => [
+      g.period, g.supplyType, g.pos, g.posCode, g.inter ? "Inter-State" : "Intra-State", g.rate, g.lines,
+      amt(g.values.taxableValue), amt(g.values.igstAmount), amt(g.values.cgstAmount), amt(g.values.sgstAmount),
+      amt(g.values.gstAmount),
+    ]);
+  rows.push(["TOTAL", "", "", "", "", "", "", amt(total.taxableValue), amt(total.igstAmount), amt(total.cgstAmount), amt(total.sgstAmount), amt(total.gstAmount)]);
+  return {
+    register: {
+      headers: [
+        "Tax_Period", "Series", "Document_Type", "Document_No", "Document_Date", "Order_ID", "Supply_Type",
+        "Line_Kind", "Supplier_State_Code", "Place_Of_Supply", "Place_Of_Supply_Code", "Inter_Or_Intra",
+        "GST_Rate", "Taxable_Value", "IGST", "CGST", "SGST_UTGST", "Total_Tax",
+      ],
+      rows: register,
+    },
+    summary: {
+      headers: [
+        "Tax_Period", "Supply_Type", "Place_Of_Supply", "Place_Of_Supply_Code", "Inter_Or_Intra", "GST_Rate",
+        "Lines", "Taxable_Value", "IGST", "CGST", "SGST_UTGST", "Total_Tax",
+      ],
+      rows,
+    },
+  };
+}
+
 // ── loading, CSV and JSON ────────────────────────────────────────────────────
 
 const CUSTOMER_SERIES = [ZOOGNO_SERIES.RESTAURANT_ORDER, ZOOGNO_SERIES.ORDER_FEES];
@@ -356,6 +433,11 @@ export const ZOOGNO_REPORTS = {
   zoogno_hsn_summary: {
     name: "Zoogno_SAC_Summary",
     build: (docs) => buildHsnSummary(docs),
+  },
+  zoogno_place_of_supply: {
+    name: "Zoogno_Place_Of_Supply_Summary",
+    build: buildPlaceOfSupplySummary,
+    summaryTitle: "SUMMARY BY PLACE OF SUPPLY, INTER/INTRA-STATE AND RATE (GSTR-1 Tables 4A / 7)",
   },
 
   // Customer service fees (platform, delivery, surge, handling) on ZF and ZS invoices.

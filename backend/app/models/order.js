@@ -64,6 +64,12 @@ const orderSchema = new mongoose.Schema(
       address: String,
       city: String,
       state: String,
+      // GST Place of Supply: the delivery State (2-digit GST code) and PIN the customer
+      // confirmed at checkout. stateCode is null on orders placed before it was captured,
+      // or by a client that did not confirm it; those keep the seller-State POS.
+      stateCode: String,
+      pincode: String,
+      stateConfirmed: { type: Boolean, default: false },
       phone: String,
       landmark: String,
       location: {

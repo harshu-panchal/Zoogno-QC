@@ -23,6 +23,12 @@ import User from "../../models/customer.js";
 import { escapeRegExp } from "../admin/shared/sellerAdminUtils.js";
 import logger from "../logger.js";
 import { getGstConfig, stateCodeFromGstin, stateNameFromCode } from "./gstConfigService.js";
+import {
+  SUPPLY_KIND,
+  deliveryStateCodeOf,
+  displayStateName,
+  placeOfSupplyFor,
+} from "../../utils/placeOfSupply.js";
 import { financialYearIST, formatZoognoDocNo, zoognoDocCounterId } from "./invoiceNumbering.js";
 import {
   buildCommissionDocument,
@@ -166,15 +172,25 @@ export async function issueZoognoCustomerDocument(orderOrId, { trigger = INVOICE
   if (!isOnTop(order)) return { document: null, created: false, skipped: "NOT_APPLICABLE" };
 
   const ctx = await loadContext(order);
-  const posCode = ctx.sellerStateCode; // supply at the seller's location (same simplification as before)
+  // Place of Supply per line: food + packaging where the restaurant is (s.12(4)), the fees
+  // at the customer's confirmed delivery State (s.12(2)(b)). Orders without a confirmed
+  // delivery State keep the seller's State for both, as before.
+  const deliveryStateCode = deliveryStateCodeOf(order);
+  const posArgs = { deliveryStateCode, sellerStateCode: ctx.sellerStateCode, supplierStateCode: ctx.zoognoStateCode };
+  const foodPosCode = placeOfSupplyFor(SUPPLY_KIND.FOOD, posArgs);
+  const feePosCode = placeOfSupplyFor(SUPPLY_KIND.SERVICE_FEE, posArgs);
   const built = buildCustomerDocument(order, {
     supplierStateCode: ctx.zoognoStateCode,
-    posCode,
+    foodPosCode,
+    feePosCode,
     gstConfig: ctx.gstConfig,
   });
   if (!built) return { document: null, created: false, skipped: "NOT_APPLICABLE" };
 
   const { series, lines, isInterState, ...totals } = built;
+  // Document-level POS: the one POS of all lines, or the customer's State when they differ.
+  const lineCodes = [...new Set(lines.map((l) => l.placeOfSupplyCode).filter(Boolean))];
+  const posCode = lineCodes.length === 1 ? lineCodes[0] : feePosCode;
   return persistDocument({
     series,
     docType: INVOICE_DOC_TYPE.INVOICE,
@@ -187,13 +203,16 @@ export async function issueZoognoCustomerDocument(orderOrId, { trigger = INVOICE
       recipientType: ZOOGNO_RECIPIENT.CUSTOMER,
       recipientName: ctx.customer?.name || order.address?.name || "",
       supplyType: "B2C",
-      placeOfSupply: stateNameFromCode(posCode) || order.address?.state || "",
+      placeOfSupply: displayStateName(posCode) || order.address?.state || "",
       placeOfSupplyCode: posCode,
       isInterState,
       orderMongoId: order._id,
       orderRefId: order.orderId,
       sellerId: order.seller,
       sellerName: ctx.seller?.shopName || ctx.seller?.name || "",
+      customerState: deliveryStateCode ? displayStateName(deliveryStateCode) : order.address?.state || "",
+      customerStateCode: deliveryStateCode || "",
+      customerPincode: order.address?.pincode || "",
       sellerGstin: order.paymentBreakdown?.sellerTaxProfile?.gstin || null,
       sellerFssai: ctx.seller?.fssaiNumber || null,
       customerId: order.customer,
@@ -214,7 +233,11 @@ export async function issueCommissionDocument(orderOrId, { trigger = INVOICE_ISS
   if (!isOnTop(order)) return { document: null, created: false, skipped: "NOT_APPLICABLE" };
 
   const ctx = await loadContext(order);
-  const posCode = ctx.sellerStateCode; // the seller (recipient) location
+  // The seller (recipient) location, s.12(2)(a).
+  const posCode = placeOfSupplyFor(SUPPLY_KIND.COMMISSION, {
+    sellerStateCode: ctx.sellerStateCode,
+    supplierStateCode: ctx.zoognoStateCode,
+  });
   const built = buildCommissionDocument(order, {
     supplierStateCode: ctx.zoognoStateCode,
     posCode,
@@ -329,6 +352,8 @@ export async function issueZoognoCreditNoteForReturn(orderOrId, { returnItems = 
       issueTrigger: INVOICE_ISSUE_TRIGGER.RETURN,
       ...totalsFromLines(lines),
       lines,
+      // Only food is credited: inter-State follows those lines, not the original's fees.
+      isInterState: lines.some((l) => Number(l.igstAmount) > 0),
       originalDocumentId: _id,
       originalDocumentNo: documentNo,
       reason: String(reason || "").slice(0, 500),

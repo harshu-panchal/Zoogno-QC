@@ -54,6 +54,12 @@ import { goodsEcoMechanism } from "../../utils/productType.js";
 import { SELLER_TAX_PROFILE_FIELDS, sellerForOrderTax } from "../../utils/sellerGst.js";
 import { issueInvoiceForOrder, issueCreditNoteForOrder } from "./invoiceService.js";
 import {
+  SUPPLY_KIND,
+  deliveryStateCodeOf,
+  displayStateName,
+  placeOfSupplyFor,
+} from "../../utils/placeOfSupply.js";
+import {
   issueCommissionDocument,
   issueZoognoCreditNoteForReturn,
   issueZoognoCustomerDocument,
@@ -66,13 +72,28 @@ import {
 function taxFromDocumentLine(line, { supplierStateCode, posCode, customerGstin }) {
   const base = computeTaxBreakdown({
     supplierStateCode,
-    posCode,
+    posCode: line.placeOfSupplyCode || posCode,
     taxableValue: line.taxableValue,
     gstRate: line.gstRate,
     customerGstin,
   });
+  // As printed: a line with IGST is inter-State, one with CGST/SGST is not.
+  const printedInter =
+    typeof line.isInterState === "boolean"
+      ? line.isInterState
+      : Number(line.igstAmount) > 0
+        ? true
+        : Number(line.cgstAmount) > 0 || Number(line.sgstAmount) > 0
+          ? false
+          : base.isInterState;
+  const rate = Number(line.gstRate) || 0;
+  const half = roundCurrency(rate / 2);
   return {
     ...base,
+    isInterState: printedInter,
+    igstRate: printedInter ? rate : 0,
+    cgstRate: printedInter ? 0 : half,
+    sgstRate: printedInter ? 0 : half,
     taxableValue: roundCurrency(line.taxableValue || 0),
     cgstAmount: roundCurrency(line.cgstAmount || 0),
     sgstAmount: roundCurrency(line.sgstAmount || 0),
@@ -201,13 +222,18 @@ function buildContext({ order, seller, customer, gstConfig, financialYear, taxPe
   const zoognoStateCode = gstConfig.zoognoStateCode || "";
   const zoognoGstin = gstConfig.zoognoGstin || "";
 
-  // Customer place of supply — use delivery address state
-  const deliveryState = order.address?.state || "";
+  // Customer's delivery State as confirmed at checkout (null on older orders).
+  const deliveryStateCode = deliveryStateCodeOf(order);
+  const deliveryState = deliveryStateCode ? displayStateName(deliveryStateCode) : order.address?.state || "";
   const customerGstin = null; // B2C consumers typically don't provide GSTIN
-  // For B2C, place of supply = delivery address state
-  // We'll use a simple heuristic mapping from state name to code
-  // For production, seller/customer registration state code should be stored
-  const posCode = sellerStateCode || ""; // Simplified: for B2C, POS = delivery state or seller state
+  // Place of Supply per kind of supply (utils/placeOfSupply.js): goods and the fees at the
+  // delivery State, restaurant food at the restaurant's State. Without a confirmed delivery
+  // State everything stays at the seller's State, as it was.
+  const posArgs = { deliveryStateCode, sellerStateCode: sellerStateCode || "", supplierStateCode: zoognoStateCode };
+  const goodsPosCode = placeOfSupplyFor(SUPPLY_KIND.GOODS, posArgs) || "";
+  const foodPosCode = placeOfSupplyFor(SUPPLY_KIND.FOOD, posArgs) || "";
+  const feePosCode = placeOfSupplyFor(SUPPLY_KIND.SERVICE_FEE, posArgs) || "";
+  const posCode = sellerStateCode || ""; // legacy single POS (kept for callers that still read it)
 
   const settlementId = payoutRef
     ? buildSettlementId(payoutRef._id)
@@ -235,7 +261,11 @@ function buildContext({ order, seller, customer, gstConfig, financialYear, taxPe
     zoognoGstin,
     customerGstin,
     posCode,
+    goodsPosCode,
+    foodPosCode,
+    feePosCode,
     deliveryState,
+    deliveryStateCode,
     settlementId,
   };
 }
@@ -294,15 +324,19 @@ async function buildSellerProductSaleDocs(ctx) {
     });
     const gstRate = taxable ? sale.gstRate : 0;
 
+    // Food: the ZF line's POS (restaurant State). Goods: the seller invoice's POS (delivery State).
+    const rowPos = zfLine
+      ? zfLine.placeOfSupplyCode || ctx.foodPosCode
+      : invoice?.placeOfSupplyCode || ctx.goodsPosCode;
     const taxBreak = zfLine
       ? taxFromDocumentLine(zfLine, {
-          supplierStateCode: ctx.sellerStateCode,
-          posCode: ctx.posCode,
+          supplierStateCode: zf.supplierStateCode || ctx.zoognoStateCode || ctx.sellerStateCode,
+          posCode: rowPos,
           customerGstin: ctx.customerGstin,
         })
       : computeInclusiveTaxBreakdown({
           supplierStateCode: ctx.sellerStateCode,
-          posCode: ctx.posCode,
+          posCode: rowPos,
           grossValue: sale.netValue,
           gstRate,
           customerGstin: ctx.customerGstin,
@@ -343,11 +377,12 @@ async function buildSellerProductSaleDocs(ctx) {
       customerGstin: ctx.customerGstin,
       customerType: ctx.customerGstin ? "B2B" : "B2C",
       customerState: ctx.deliveryState,
+      customerStateCode: ctx.deliveryStateCode || undefined,
 
       // Supply
       supplyType: ctx.customerGstin ? "B2B" : "B2C",
-      placeOfSupply: ctx.deliveryState,
-      placeOfSupplyCode: ctx.posCode,
+      placeOfSupply: displayStateName(rowPos) || ctx.deliveryState,
+      placeOfSupplyCode: rowPos,
       isInterState: taxBreak.isInterState,
       isUnionTerritory: taxBreak.isUnionTerritory,
       section: lineMechanism,
@@ -398,9 +433,10 @@ async function buildSellerProductSaleDocs(ctx) {
   if (packagingLine) {
     const zfPeriod = periodOf(zf);
     const gstTxnId = await nextGstTxnId(zfPeriod.financialYear);
+    const rowPos = packagingLine.placeOfSupplyCode || ctx.foodPosCode;
     const taxBreak = taxFromDocumentLine(packagingLine, {
-      supplierStateCode: ctx.sellerStateCode,
-      posCode: ctx.posCode,
+      supplierStateCode: zf.supplierStateCode || ctx.zoognoStateCode || ctx.sellerStateCode,
+      posCode: rowPos,
       customerGstin: ctx.customerGstin,
     });
     docs.push({
@@ -425,9 +461,10 @@ async function buildSellerProductSaleDocs(ctx) {
       customerGstin: ctx.customerGstin,
       customerType: "B2C",
       customerState: ctx.deliveryState,
+      customerStateCode: ctx.deliveryStateCode || undefined,
       supplyType: "B2C",
-      placeOfSupply: ctx.deliveryState,
-      placeOfSupplyCode: ctx.posCode,
+      placeOfSupply: displayStateName(rowPos) || ctx.deliveryState,
+      placeOfSupplyCode: rowPos,
       isInterState: taxBreak.isInterState,
       isUnionTerritory: taxBreak.isUnionTerritory,
       supplierInvoiceNo: null,
@@ -542,15 +579,17 @@ async function buildZoognoServiceDocs(ctx) {
 
     // Zoogno is the supplier for service invoices
     const docLine = zoognoDoc?.lines?.find((l) => l.kind === line.kind);
+    // Fees: supplied where the customer receives them (the delivery State).
+    const rowPos = docLine?.placeOfSupplyCode || ctx.feePosCode;
     const taxBreak = docLine
       ? taxFromDocumentLine(docLine, {
           supplierStateCode: ctx.zoognoStateCode,
-          posCode: ctx.posCode,
+          posCode: rowPos,
           customerGstin: ctx.customerGstin,
         })
       : computeInclusiveTaxBreakdown({
           supplierStateCode: ctx.zoognoStateCode,
-          posCode: ctx.posCode,
+          posCode: rowPos,
           grossValue: line.amount,
           gstRate: line.gstRate,
           customerGstin: ctx.customerGstin,
@@ -582,11 +621,12 @@ async function buildZoognoServiceDocs(ctx) {
       customerGstin: ctx.customerGstin,
       customerType: ctx.customerGstin ? "B2B" : "B2C",
       customerState: ctx.deliveryState,
+      customerStateCode: ctx.deliveryStateCode || undefined,
 
       // Supply
       supplyType: ctx.customerGstin ? "B2B" : "B2C",
-      placeOfSupply: ctx.deliveryState,
-      placeOfSupplyCode: ctx.posCode,
+      placeOfSupply: displayStateName(rowPos) || ctx.deliveryState,
+      placeOfSupplyCode: rowPos,
       isInterState: taxBreak.isInterState,
       isUnionTerritory: taxBreak.isUnionTerritory,
       section: "SECTION_52_TCS", // Zoogno's own service is always its own supply

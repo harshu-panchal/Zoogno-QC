@@ -38,6 +38,7 @@ import {
   notifyChargesApplied,
 } from "./customerUnreachable/customerUnreachableService.js";
 import { emitNotificationEvent } from "../modules/notifications/notification.emitter.js";
+import { resolveDeliveryAddress } from "../utils/placeOfSupply.js";
 import { NOTIFICATION_EVENTS } from "../modules/notifications/notification.constants.js";
 import * as logger from "./logger.js";
 
@@ -60,7 +61,42 @@ function normalizeAddress(address = {}) {
       normalized.location = { lat, lng };
     }
   }
-  return normalized;
+  return { ...normalized, ...resolveOrderAddressState(address) };
+}
+
+const ADDRESS_PROBLEM_MESSAGE = {
+  PIN_MISSING: "Please enter the 6-digit PIN code of the delivery address.",
+  STATE_MISSING: "Please select the State of the delivery address.",
+  STATE_UNKNOWN: "Please select the State of the delivery address from the list.",
+  PIN_STATE_MISMATCH: "The PIN code does not belong to the selected State. Please check the delivery address.",
+};
+
+/**
+ * Delivery State + PIN for the order (the GST Place of Supply of goods and fees).
+ *
+ * A client that confirms them (sends `stateCode` or `pincode`, as the web checkout does) must
+ * send a valid 6-digit PIN and a State that matches it, or the order is refused with a clear
+ * message. An older client that sends neither keeps working: the PIN read from the address
+ * text is stored, but no stateCode, so its GST stays on the seller-State rule.
+ */
+export function resolveOrderAddressState(address = {}) {
+  const confirmed = Boolean(address?.stateCode || address?.pincode);
+  const r = resolveDeliveryAddress(address || {});
+  if (confirmed) {
+    if (r.problems.length) {
+      const err = new Error(ADDRESS_PROBLEM_MESSAGE[r.problems[0]] || "Please check the delivery address.");
+      err.statusCode = 400;
+      err.code = `ADDRESS_${r.problems[0]}`;
+      throw err;
+    }
+    return { pincode: r.pincode, stateCode: r.stateCode, state: r.state, stateConfirmed: true };
+  }
+  return {
+    pincode: r.pincode || undefined,
+    stateCode: undefined,
+    state: typeof address?.state === "string" ? address.state.trim() : address?.state,
+    stateConfirmed: false,
+  };
 }
 
 function mapOrderItemsForPersistence(hydratedItems = []) {
@@ -240,6 +276,9 @@ export async function placeOrderAtomic({
     ...(payload || {}),
     paymentMode: normalizePaymentMode(payload?.paymentMode),
   };
+  // Refuse a wrong delivery State / PIN before any lock or idempotency record, so the
+  // customer can correct it and place the order again.
+  resolveOrderAddressState(normalizedPayload.address);
 
   if (idempotencyKey) {
     if (!validateIdempotencyKey(idempotencyKey)) {
@@ -336,6 +375,8 @@ export async function placeOrderAtomic({
           fullAddress: normalizedAddress.address,
           landmark: normalizedAddress.landmark || "",
           city: normalizedAddress.city || "",
+          state: normalizedAddress.state || "",
+          pincode: normalizedAddress.pincode || "",
           location: normalizedAddress.location || undefined,
         });
         await user.save({ session });

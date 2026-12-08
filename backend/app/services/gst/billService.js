@@ -29,6 +29,34 @@ import { amountInWords } from "../../utils/amountInWords.js";
 import { getOrderWithAccess } from "../orderQueryService.js";
 import { getGstConfig, stateNameFromCode } from "./gstConfigService.js";
 import { getZoognoCustomerDocument } from "./zoognoInvoiceService.js";
+import { displayStateName } from "../../utils/placeOfSupply.js";
+
+const FOOD_KINDS = new Set([ZOOGNO_LINE_KIND.FOOD, ZOOGNO_LINE_KIND.PACKAGING]);
+
+/**
+ * "Odisha (21)" when every line has one Place of Supply; otherwise each State with what is
+ * supplied there, e.g. "Odisha (21): food & packaging; Chhattisgarh (22): goods, charges".
+ */
+export function placeOfSupplyText(zoognoDoc, sellerInvoice) {
+  const entries = new Map(); // code -> { name, what: Set }
+  const add = (code, name, what) => {
+    if (!code && !name) return;
+    const key = code || name;
+    const e = entries.get(key) || { code, name: name || displayStateName(code) || stateNameFromCode(code), what: new Set() };
+    e.what.add(what);
+    entries.set(key, e);
+  };
+  for (const l of zoognoDoc?.lines || []) {
+    const code = l.placeOfSupplyCode || zoognoDoc.placeOfSupplyCode || "";
+    const name = l.placeOfSupplyCode ? l.placeOfSupply : zoognoDoc.placeOfSupply;
+    add(code, name, FOOD_KINDS.has(l.kind) ? "food & packaging" : "charges");
+  }
+  if (sellerInvoice) add(sellerInvoice.placeOfSupplyCode || "", sellerInvoice.placeOfSupply || "", "goods");
+  const label = (e) => `${e.name || ""}${e.code ? ` (${e.code})` : ""}`.trim();
+  const list = [...entries.values()];
+  if (list.length <= 1) return list.length ? label(list[0]) : "";
+  return list.map((e) => `${label(e)}: ${[...e.what].join(", ")}`).join("; ");
+}
 import { issueInvoiceForOrder } from "./invoiceService.js";
 
 export const BILL_UNAVAILABLE = {
@@ -213,9 +241,10 @@ export function buildBill({ order, seller = null, settings = {}, gstConfig = {},
   const profile = bd.sellerTaxProfile || {};
   const sellerGstin = profile.gstStatus === SELLER_GST_STATUS.REGISTERED && profile.gstin ? profile.gstin : "";
   const primary = sections.find((s) => s.role === "ZOOGNO") || sections[0];
-  const posSource = zoognoDoc || sellerInvoice || {};
-  const posName = posSource.placeOfSupply || stateNameFromCode(posSource.placeOfSupplyCode) || "";
   const address = order.address || {};
+  // The delivery State / PIN confirmed at checkout; older orders show what they stored.
+  const deliveryState = address.stateCode ? displayStateName(address.stateCode) || address.state : address.state;
+  const pinInCity = address.pincode && String(address.city || "").includes(address.pincode);
   const customer = order.customer && typeof order.customer === "object" ? order.customer : {};
   const summary = buildSummary(sections, order);
 
@@ -258,10 +287,13 @@ export function buildBill({ order, seller = null, settings = {}, gstConfig = {},
     },
     customer: {
       name: address.name || customer.name || "",
-      address: joinParts(address.address, address.landmark, address.city, address.state),
+      address: joinParts(address.address, address.landmark, address.city, deliveryState, pinInCity ? "" : address.pincode),
+      state: deliveryState || "",
+      stateCode: address.stateCode || "",
+      pincode: address.pincode || "",
       phone: address.phone || customer.phone || "",
     },
-    placeOfSupply: posName ? `${posName}${posSource.placeOfSupplyCode ? ` (${posSource.placeOfSupplyCode})` : ""}` : "",
+    placeOfSupply: placeOfSupplyText(zoognoDoc, sellerInvoice),
     sections,
     summary: summary.rows,
     grandTotal: summary.grandTotal,

@@ -62,6 +62,8 @@ import { Label } from "@/components/ui/label";
 
 // Sub-components
 import CheckoutAddressSection from "./checkout/components/CheckoutAddressSection";
+import DeliveryRegionConfirm from "./checkout/components/DeliveryRegionConfirm";
+import { deliveryRegionProblem, extractPincode, stateCodeOf, stateNameOf } from "@shared/utils/indianStates";
 import MapPicker from "@/shared/components/MapPicker";
 import { mapPickerGeocodeFn } from "@/core/services/mapsApi";
 
@@ -264,6 +266,41 @@ const CheckoutPage = () => {
     phone: "",
   });
   const [savedRecipient, setSavedRecipient] = useState(null);
+  // Delivery State + PIN the customer confirms (GST Place of Supply). Filled in from the
+  // recipient or the location until the customer edits it.
+  const [deliveryRegion, setDeliveryRegion] = useState({ stateCode: "", pincode: "", touched: false });
+  const [showRegionError, setShowRegionError] = useState(false);
+  useEffect(() => {
+    if (deliveryRegion.touched) return;
+    const source = savedRecipient
+      ? { state: savedRecipient.state, pincode: savedRecipient.pincode }
+      : manualPinSelected
+        ? { state: currentAddress.state, pincode: extractPincode(currentAddress.city) }
+        : { stateCode: currentLocation?.stateCode, state: currentLocation?.state, pincode: currentLocation?.pincode };
+    const next = {
+      stateCode: stateCodeOf(source.stateCode) || stateCodeOf(source.state) || "",
+      pincode: String(source.pincode || "").trim(),
+      touched: false,
+    };
+    setDeliveryRegion((prev) =>
+      prev.stateCode === next.stateCode && prev.pincode === next.pincode ? prev : next,
+    );
+  }, [savedRecipient, manualPinSelected, currentAddress.state, currentAddress.city, currentLocation, deliveryRegion.touched]);
+
+  // A different recipient or map pin is a new address: fill the State / PIN from it again.
+  useEffect(() => {
+    setDeliveryRegion((prev) => (prev.touched ? { ...prev, touched: false } : prev));
+  }, [savedRecipient, manualPinSelected]);
+
+  const regionProblem = () => deliveryRegionProblem(deliveryRegion);
+  // Stops at the address step when the State / PIN is missing or does not match.
+  const blockOnRegion = () => {
+    const problem = regionProblem();
+    if (!problem) return false;
+    setShowRegionError(true);
+    showToast(problem, "error");
+    return true;
+  };
   const [recommendedProducts, setRecommendedProducts] = useState([]);
   const [coupons, setCoupons] = useState([]);
   const [manualCode, setManualCode] = useState("");
@@ -365,6 +402,26 @@ const CheckoutPage = () => {
    *   Name/phone (who the order is for) are unaffected, since GPS can't supply those.
    */
   const buildAddressForOrder = (liveLocation = null) => {
+    // The State + PIN go with the order separately (the server checks they match). A fresh GPS
+    // fix may update them, unless the customer edited them.
+    const liveRegion =
+      liveLocation && !deliveryRegion.touched
+        ? {
+            stateCode: stateCodeOf(liveLocation.stateCode) || stateCodeOf(liveLocation.state),
+            pincode: String(liveLocation.pincode || "").trim(),
+          }
+        : null;
+    const region =
+      liveRegion && liveRegion.stateCode && liveRegion.pincode && !deliveryRegionProblem(liveRegion)
+        ? liveRegion
+        : deliveryRegion;
+    const regionFields = region.stateCode || region.pincode
+      ? { state: stateNameOf(region.stateCode), stateCode: region.stateCode, pincode: region.pincode }
+      : {};
+    return { ...buildAddressBase(liveLocation), ...regionFields };
+  };
+
+  const buildAddressBase = (liveLocation = null) => {
     const hasLiveLocation =
       liveLocation &&
       typeof liveLocation.latitude === "number" &&
@@ -1024,6 +1081,11 @@ const CheckoutPage = () => {
       openZoneOffModal();
       return true;
     }
+    if (regionProblem()) {
+      setCurrentStep(2);
+      blockOnRegion();
+      return true;
+    }
     if (!pricingPreview) {
       setIsLocationUnavailableModalOpen(true);
       return true;
@@ -1470,6 +1532,14 @@ const CheckoutPage = () => {
                   displayPhone={displayPhone}
                   displayAddress={displayAddress}
                 />
+                <DeliveryRegionConfirm
+                  value={deliveryRegion}
+                  onChange={(next) => {
+                    setDeliveryRegion(next);
+                    setShowRegionError(false);
+                  }}
+                  showError={showRegionError}
+                />
                 
                 <div className="flex gap-4 mt-6">
                   <Button
@@ -1486,6 +1556,7 @@ const CheckoutPage = () => {
                         showToast("Please ensure delivery name, phone, and address are filled.", "error");
                         return;
                       }
+                      if (blockOnRegion()) return;
                       setCurrentStep(3);
                     }}
                     className="flex-1 h-12 rounded-xl font-bold bg-primary text-white hover:bg-[#0b721b]"
@@ -1631,6 +1702,7 @@ const CheckoutPage = () => {
                   showToast("Please ensure delivery name, phone, and address are filled.", "error");
                   return;
                 }
+                if (blockOnRegion()) return;
                 setCurrentStep(3);
               }}
               className="w-full h-14 rounded-2xl font-bold bg-primary text-white hover:bg-[#0b721b] text-lg shadow-lg shadow-primary/30 flex items-center justify-center gap-2"

@@ -26,6 +26,12 @@ import User from "../../models/customer.js";
 import { roundCurrency } from "../../utils/money.js";
 import { orderLineSale } from "../../utils/lineGst.js";
 import { isFoodLine, sellerLineIndexes } from "../../utils/productType.js";
+import {
+  SUPPLY_KIND,
+  deliveryStateCodeOf,
+  displayStateName,
+  placeOfSupplyFor,
+} from "../../utils/placeOfSupply.js";
 import { SELLER_TAX_PROFILE_FIELDS, sellerForOrderTax } from "../../utils/sellerGst.js";
 import { escapeRegExp } from "../admin/shared/sellerAdminUtils.js";
 import logger from "../logger.js";
@@ -347,8 +353,10 @@ export async function issueInvoiceForOrder(
     : null;
 
   const sellerStateCode = resolveSellerStateCode(seller);
-  // Same simplification as gstTransactionService: place of supply follows the seller's state.
-  const posCode = sellerStateCode || "";
+  // Goods delivered to the customer: Place of Supply is the delivery State (IGST Act
+  // s.10(1)(a)). Orders placed before the delivery State was confirmed keep the seller's State.
+  const deliveryStateCode = deliveryStateCodeOf(order);
+  const posCode = placeOfSupplyFor(SUPPLY_KIND.GOODS, { deliveryStateCode, sellerStateCode }) || "";
   const includeTax = documentKindForSeller(seller) === TAX_DOCUMENT_KIND.TAX_INVOICE;
   const lines = sellerLines.map((index) =>
     buildLine({
@@ -405,8 +413,12 @@ export async function issueInvoiceForOrder(
               orderRefId: order.orderId,
               customerId: order.customer,
               customerName: customer?.name || "",
-              placeOfSupply: stateNameFromCode(posCode),
+              placeOfSupply: displayStateName(posCode) || stateNameFromCode(posCode),
               placeOfSupplyCode: posCode,
+              isInterState: Boolean(sellerStateCode && posCode && sellerStateCode !== posCode),
+              customerState: deliveryStateCode ? displayStateName(deliveryStateCode) : order.address?.state || "",
+              customerStateCode: deliveryStateCode || "",
+              customerPincode: order.address?.pincode || "",
               issuedAt,
               issueTrigger: trigger,
               ...totals,
