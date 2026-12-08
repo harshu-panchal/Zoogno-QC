@@ -265,14 +265,23 @@ function renderThermal(bill) {
     </div>`;
 }
 
+// Paper width per thermal format, and the printable width inside it.
+export const THERMAL_PAPER = { '80mm': { paperMm: 80, printableMm: 72, fontPx: 11 }, '58mm': { paperMm: 58, printableMm: 48, fontPx: 9.5 } };
+
+/*
+ * A thermal page is the paper width by the slip's own height. "size: 80mm auto" is not valid
+ * CSS - browsers drop it and print on Letter/A4 - so the page starts as a valid 80 x 297 mm and
+ * FIT_PAGE_SCRIPT (below) sets the height to the content once it is laid out: one strip, no
+ * cut-off and no blank paper. Images have fixed heights so the layout cannot move after that.
+ */
 const thermalCss = (paperMm, printableMm, fontPx) => `
-@page { size: ${paperMm}mm auto; margin: 0; }
+@page { size: ${paperMm}mm 297mm; margin: 0; }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; background: #fff; }
 body { width: ${printableMm}mm; margin: 0 auto; padding: 3mm 0; font-family: 'Courier New', Courier, monospace;
   font-size: ${fontPx}px; line-height: 1.3; color: #000; -webkit-print-color-adjust: exact; }
 .center { text-align: center; } .b { font-weight: 700; }
-.logo { max-width: 60%; max-height: 14mm; filter: grayscale(1); }
+.logo { height: 12mm; width: auto; max-width: 60%; object-fit: contain; filter: grayscale(1); }
 .brand { font-size: ${fontPx + 3}px; font-weight: 800; }
 .title { font-size: ${fontPx + 1}px; font-weight: 800; letter-spacing: 1px; margin: 3px 0; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 2px 0; }
 .label { margin-top: 4px; font-size: ${fontPx - 1}px; text-decoration: underline; }
@@ -288,8 +297,22 @@ body { width: ${printableMm}mm; margin: 0 auto; padding: 3mm 0; font-family: 'Co
 .grand { font-size: ${fontPx + 2}px; font-weight: 800; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 2px 0; margin: 3px 0; }
 .words { margin: 2px 0 4px; }
 .sign { margin-top: 6px; }
-.signature { max-height: 12mm; max-width: 60%; filter: grayscale(1); } .sig-space { height: 10mm; }
+.signature { height: 10mm; width: auto; max-width: 60%; object-fit: contain; filter: grayscale(1); } .sig-space { height: 10mm; }
 `;
+
+/** Sets the thermal page height to the content (see thermalCss). Exposed as window.__fitBillPage. */
+const fitPageScript = (paperMm) => `<script>(function () {
+  function fit() {
+    // The bill's own bottom edge - not the window, which may be taller than the slip.
+    var px = document.body.getBoundingClientRect().bottom + (window.scrollY || 0);
+    var mm = Math.ceil((px * 25.4) / 96) + 2;
+    document.getElementById('bill-page-size').textContent = '@page { size: ${paperMm}mm ' + mm + 'mm; margin: 0; }';
+    return mm;
+  }
+  window.__fitBillPage = fit;
+  fit();
+  window.addEventListener('load', fit);
+})();</script>`;
 
 /**
  * Full HTML document for one bill, or several (bulk printing: each starts on a new page, or for
@@ -298,12 +321,14 @@ body { width: ${printableMm}mm; margin: 0 auto; padding: 3mm 0; font-family: 'Co
 export function renderBillHtml(billOrBills, format = 'a4') {
     const bills = (Array.isArray(billOrBills) ? billOrBills : [billOrBills]).filter(Boolean);
     const fmt = BILL_FORMATS.includes(format) ? format : 'a4';
-    const css = fmt === 'a4' ? A4_CSS : fmt === '80mm' ? thermalCss(80, 72, 11) : thermalCss(58, 48, 9.5);
+    const css = fmt === 'a4' ? A4_CSS : thermalCss(THERMAL_PAPER[fmt].paperMm, THERMAL_PAPER[fmt].printableMm, THERMAL_PAPER[fmt].fontPx);
     const render = fmt === 'a4' ? renderA4 : renderThermal;
     const body = bills
         .map((bill) => `<article class="bill">${render(bill)}</article>`)
         .join(fmt === 'a4' ? '' : '<div class="cut">- - - - - - - - - - - - - -</div>');
     const title = bills.length === 1 ? bills[0].invoice?.documentNo || bills[0].orderId : `Bills (${bills.length})`;
     const shared = `.bill + .bill { ${fmt === 'a4' ? 'page-break-before: always;' : 'margin-top: 4mm;'} } .cut { text-align: center; margin: 4mm 0; }`;
-    return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${esc(title)}</title><style>${css}${shared}</style></head><body>${body}</body></html>`;
+    const thermal = THERMAL_PAPER[fmt];
+    const fit = thermal ? `<style id="bill-page-size"></style>${fitPageScript(thermal.paperMm)}` : '';
+    return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${esc(title)}</title><style>${css}${shared}</style></head><body>${body}${fit}</body></html>`;
 }

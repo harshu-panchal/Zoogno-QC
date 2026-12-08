@@ -1,19 +1,21 @@
 import React, { useState } from 'react';
-import { Printer } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import { useToast } from '@shared/components/ui/Toast';
 import { cn } from '@/lib/utils';
-import { fetchOrderBill, printBillHtml } from './printBill';
+import { downloadBillPdf, fetchOrderBill, printBillHtml } from './printBill';
 
 /**
- * Print the order's GST bill as A4, 80 mm or 58 mm (thermal).
+ * The order's GST bill: pick the paper size (A4, 80 mm or 58 mm thermal), then Print or
+ * Download PDF. Both produce that paper size.
  *
  * Shown only for orders priced with GST added at checkout (`isGstOnTop`); for those, the bill
  * comes from the issued tax documents. Older orders keep the existing invoice buttons.
  *
  * Props:
  *   orderId     order id (ORD-...)
- *   formats     which buttons to show, default all three
+ *   formats     paper sizes offered, first one selected; default all three
  *   allowIssue  seller/admin: before pickup, issue the invoice so it can be printed
+ *   label       text before the controls (null for none)
  *   className   wrapper classes; buttonClassName per button
  */
 const LABEL = { a4: 'A4', '80mm': '80 mm', '58mm': '58 mm' };
@@ -23,18 +25,26 @@ const REASON = {
     LEGACY_ORDER: 'This order uses the older invoice format.',
 };
 
-const BillPrintButtons = ({ orderId, formats = ['a4', '80mm', '58mm'], allowIssue = false, className, buttonClassName, label = 'Print bill' }) => {
+const BillPrintButtons = ({
+    orderId,
+    formats = ['a4', '80mm', '58mm'],
+    allowIssue = false,
+    className,
+    buttonClassName,
+    label = 'Bill',
+}) => {
     const { showToast } = useToast();
-    const [busy, setBusy] = useState(null);
+    const [format, setFormat] = useState(formats[0]);
+    const [busy, setBusy] = useState(null); // 'print' | 'pdf'
 
-    const print = async (format) => {
+    const run = async (action) => {
         if (busy) return;
-        setBusy(format);
+        setBusy(action);
         try {
             let bill = await fetchOrderBill(orderId);
             if (!bill.available && bill.canIssue && allowIssue) {
                 const ok = window.confirm(
-                    'The tax invoice for this order has not been issued yet. Issue it now to print the bill? Its number is final once issued.',
+                    'The tax invoice for this order has not been issued yet. Issue it now? Its number is final once issued.',
                 );
                 if (!ok) return;
                 bill = await fetchOrderBill(orderId, { issue: true });
@@ -43,35 +53,51 @@ const BillPrintButtons = ({ orderId, formats = ['a4', '80mm', '58mm'], allowIssu
                 showToast(REASON[bill.reason] || 'Bill not available for this order', 'warning');
                 return;
             }
-            await printBillHtml(bill, format);
+            if (action === 'pdf') await downloadBillPdf(bill, format);
+            else await printBillHtml(bill, format);
         } catch (err) {
-            showToast(err?.response?.data?.message || err?.message || 'Could not print the bill', 'error');
+            showToast(err?.response?.data?.message || err?.message || 'Could not prepare the bill', 'error');
         } finally {
             setBusy(null);
         }
     };
 
+    const btn = cn(
+        'inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60',
+        buttonClassName,
+    );
+
     return (
-        <div className={cn('flex flex-wrap items-center gap-2', className)}>
-            {label && (
-                <span className="flex items-center gap-1 text-xs font-bold text-slate-500">
-                    <Printer className="h-4 w-4" /> {label}
-                </span>
+        <div className={cn('flex flex-wrap items-center gap-2', className)} onClick={(e) => e.stopPropagation()}>
+            {label && <span className="text-xs font-bold text-slate-500">{label}</span>}
+            {formats.length > 1 && (
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="radiogroup" aria-label="Paper size">
+                    {formats.map((f) => (
+                        <button
+                            key={f}
+                            type="button"
+                            role="radio"
+                            aria-checked={format === f}
+                            onClick={() => setFormat(f)}
+                            disabled={Boolean(busy)}
+                            className={cn(
+                                'rounded-md px-2 py-1 text-[11px] font-bold',
+                                format === f ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
+                            )}
+                        >
+                            {LABEL[f]}
+                        </button>
+                    ))}
+                </div>
             )}
-            {formats.map((f) => (
-                <button
-                    key={f}
-                    type="button"
-                    onClick={() => print(f)}
-                    disabled={Boolean(busy)}
-                    className={cn(
-                        'rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60',
-                        buttonClassName,
-                    )}
-                >
-                    {busy === f ? 'Preparing…' : LABEL[f]}
-                </button>
-            ))}
+            <button type="button" onClick={() => run('print')} disabled={Boolean(busy)} className={btn} title={`Print (${LABEL[format]})`}>
+                <Printer className="h-3.5 w-3.5" />
+                {busy === 'print' ? 'Preparing…' : formats.length > 1 ? 'Print' : `Print ${LABEL[format]}`}
+            </button>
+            <button type="button" onClick={() => run('pdf')} disabled={Boolean(busy)} className={btn} title={`Download PDF (${LABEL[format]})`}>
+                <Download className="h-3.5 w-3.5" />
+                {busy === 'pdf' ? 'Preparing…' : 'PDF'}
+            </button>
         </div>
     );
 };
