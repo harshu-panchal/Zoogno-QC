@@ -26,6 +26,7 @@ import User from "../../models/customer.js";
 import { roundCurrency } from "../../utils/money.js";
 import { orderLineSale } from "../../utils/lineGst.js";
 import { isFoodLine, sellerLineIndexes } from "../../utils/productType.js";
+import { nameWithVariant } from "../../utils/itemName.js";
 import {
   SUPPLY_KIND,
   deliveryStateCodeOf,
@@ -210,7 +211,7 @@ function resolveSellerStateCode(seller) {
 function buildLine({ item, index, sale, sellerStateCode, posCode, includeTax = true }) {
   const common = {
     productId: item?.product,
-    productName: item?.name,
+    productName: item?.name ? nameWithVariant(item) : item?.name,
     quantity: sale.quantity,
     unitPrice: roundCurrency(sale.grossValue / (sale.quantity || 1)),
     grossValue: sale.grossValue,
