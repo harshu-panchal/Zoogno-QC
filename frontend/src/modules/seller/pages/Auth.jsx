@@ -382,16 +382,19 @@ const Auth = () => {
         toast.success("Verification OTP sent to your email.");
       }
     } catch (error) {
+      // No code was sent, so hide the code box - except on "wait before resending" (429),
+      // where the earlier code is still good.
       updateVerificationState(field, {
         isSending: false,
         status: "idle",
+        isOtpVisible: error?.response?.status === 429,
       });
       console.error("[OTP] code:", error?.code, "| message:", error?.message, error);
       if (field === "phone" && otpProvider === "firebase") resetRecaptcha();
       toast.error(
         field === "phone" && otpProvider === "firebase"
           ? firebaseErrorMessage(error)
-          : (error.message || error.response?.data?.message || "Failed to send OTP"),
+          : (error.response?.data?.message || error.message || "Failed to send OTP"),
       );
     }
   };
@@ -453,7 +456,7 @@ const Auth = () => {
       toast.error(
         field === "phone" && otpProvider === "firebase"
           ? firebaseErrorMessage(error)
-          : (error.message || error.response?.data?.message || "Failed to verify OTP"),
+          : (error.response?.data?.message || error.message || "Failed to verify OTP"),
       );
     }
   };
