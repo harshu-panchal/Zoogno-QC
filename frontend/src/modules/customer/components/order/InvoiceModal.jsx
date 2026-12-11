@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { nameWithVariant } from '@shared/utils/itemName';
 import { X, Printer, Download, Share2 } from 'lucide-react';
 import BillPrintButtons from '@/shared/invoice/BillPrintButtons';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -29,7 +30,7 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
     };
     const items = (order.items || []).map((item, index) => ({
         gst: getLineGst(order, index),
-        name: item.product?.name || item.name || 'Product',
+        name: nameWithVariant(item, item.product?.name || item.name || 'Product'),
         qty: item.quantity || item.qty || 1,
         price: item.price || 0,
     }));

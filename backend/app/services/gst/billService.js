@@ -31,6 +31,7 @@ import { getGstConfig, stateNameFromCode } from "./gstConfigService.js";
 import { getZoognoCustomerDocument } from "./zoognoInvoiceService.js";
 import { displayStateName } from "../../utils/placeOfSupply.js";
 import { resolveSellerFssai } from "./fssaiService.js";
+import { nameWithVariant } from "../../utils/itemName.js";
 
 const FOOD_KINDS = new Set([ZOOGNO_LINE_KIND.FOOD, ZOOGNO_LINE_KIND.PACKAGING]);
 
@@ -95,10 +96,13 @@ const DOC_HEADING = {
   [ZOOGNO_SERIES.ORDER_FEES]: "Tax Invoice - Delivery & Platform Services",
 };
 
-function billLine(l, { showTax }) {
+function billLine(l, { showTax, item }) {
   const line = {
     kind: l.kind || "GOODS",
-    description: l.description || l.productName || "Item",
+    // The variant comes from the order item, so invoices issued without it show it too.
+    description: item
+      ? nameWithVariant(item, l.description || l.productName || "Item")
+      : l.description || l.productName || "Item",
     hsnSac: showTax ? l.hsnSac || "" : "",
     quantity: num(l.quantity) || 1,
     unitPrice: roundCurrency(num(l.unitPrice)),
@@ -126,7 +130,7 @@ function docTotals(doc) {
 }
 
 /** Zoogno's ZF / ZS document as a bill section. */
-function zoognoSection(doc, { zoognoName }) {
+function zoognoSection(doc, { zoognoName, items = [] }) {
   return {
     role: "ZOOGNO",
     heading: DOC_HEADING[doc.series] || "Tax Invoice",
@@ -138,13 +142,13 @@ function zoognoSection(doc, { zoognoName }) {
     supplierName: doc.supplierLegalName || zoognoName,
     supplierGstin: doc.supplierGstin || "",
     showTax: true,
-    lines: (doc.lines || []).map((l) => billLine(l, { showTax: true })),
+    lines: (doc.lines || []).map((l) => billLine(l, { showTax: true, item: items[l.lineItemIndex] })),
     totals: docTotals(doc),
   };
 }
 
 /** The seller's own invoice (goods orders). A bill of supply shows no GSTIN, HSN or GST. */
-function sellerSection(invoice) {
+function sellerSection(invoice, { items = [] } = {}) {
   const showTax = invoice.documentKind === TAX_DOCUMENT_KIND.TAX_INVOICE;
   const totals = docTotals(invoice);
   if (!showTax) Object.assign(totals, { cgst: 0, sgst: 0, igst: 0, gst: 0, taxableValue: totals.total });
@@ -159,7 +163,7 @@ function sellerSection(invoice) {
     supplierName: invoice.sellerName || "",
     supplierGstin: showTax ? invoice.sellerGstin || "" : "",
     showTax,
-    lines: (invoice.lines || []).map((l) => billLine(l, { showTax })),
+    lines: (invoice.lines || []).map((l) => billLine(l, { showTax, item: items[l.lineItemIndex] })),
     totals,
   };
 }
@@ -227,11 +231,11 @@ export function buildBill({ order, seller = null, settings = {}, gstConfig = {},
   if (restaurant) {
     // Food, packaging and fees on Zoogno's ZF; any goods on the same order follow on the
     // seller's own invoice (product type per line, utils/productType.js).
-    if (zoognoDoc) sections.push(zoognoSection(zoognoDoc, { zoognoName }));
-    if (sellerInvoice) sections.push(sellerSection(sellerInvoice));
+    if (zoognoDoc) sections.push(zoognoSection(zoognoDoc, { zoognoName, items: order.items }));
+    if (sellerInvoice) sections.push(sellerSection(sellerInvoice, { items: order.items }));
   } else {
-    if (sellerInvoice) sections.push(sellerSection(sellerInvoice));
-    if (zoognoDoc) sections.push(zoognoSection(zoognoDoc, { zoognoName }));
+    if (sellerInvoice) sections.push(sellerSection(sellerInvoice, { items: order.items }));
+    if (zoognoDoc) sections.push(zoognoSection(zoognoDoc, { zoognoName, items: order.items }));
   }
   if (sections.length === 0) {
     const cancelled = order.workflowStatus === WORKFLOW_STATUS.CANCELLED || order.status === "cancelled";

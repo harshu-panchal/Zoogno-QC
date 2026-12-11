@@ -15,6 +15,7 @@ import {
 import { roundCurrency } from "../../utils/money.js";
 import { isFoodLine } from "../../utils/productType.js";
 import { displayStateName } from "../../utils/placeOfSupply.js";
+import { nameWithVariant } from "../../utils/itemName.js";
 
 const num = (v) => Number(v) || 0;
 
@@ -114,7 +115,7 @@ export function buildCustomerDocument(
       const tax = splitGst(frozen.gstAmount, foodInterState);
       lines.push({
         kind: ZOOGNO_LINE_KIND.FOOD,
-        description: item.name || frozen.productName || "Item",
+        description: nameWithVariant(item, item.name || frozen.productName || "Item"),
         hsnSac: bd.section95.sac || "",
         productId: item.product,
         lineItemIndex: index,
