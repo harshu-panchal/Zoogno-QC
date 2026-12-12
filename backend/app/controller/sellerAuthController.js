@@ -39,7 +39,11 @@ const SELLER_DOCUMENT_FIELDS = {
     sellerImage: "Seller Photo",
 };
 
-const REQUIRED_SELLER_DOCUMENT_FIELDS = Object.keys(SELLER_DOCUMENT_FIELDS);
+const SELLER_DOCUMENT_UPLOAD_FIELDS = Object.keys(SELLER_DOCUMENT_FIELDS);
+// Many small sellers have no trade licence, so it is accepted but not required.
+const REQUIRED_SELLER_DOCUMENT_FIELDS = SELLER_DOCUMENT_UPLOAD_FIELDS.filter(
+    (field) => field !== "tradeLicense",
+);
 
 const parseDocumentsPayload = (documents) => {
     if (!documents) {
@@ -137,7 +141,7 @@ export const signupSeller = async (req, res) => {
             for (const file of documentFiles) {
                 try {
                     const fieldName = file.fieldname;
-                    if (fieldName && REQUIRED_SELLER_DOCUMENT_FIELDS.includes(fieldName)) {
+                    if (fieldName && SELLER_DOCUMENT_UPLOAD_FIELDS.includes(fieldName)) {
                         const url = await uploadToCloudinary(file.buffer, "docs", {
                             mimeType: file.mimetype,
                         });

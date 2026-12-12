@@ -106,7 +106,7 @@ export function addressPartsFromFeature(feature) {
   const region = pick("region");
   const postcode = pick("postcode");
   const place = pick("place") || pick("district") || pick("locality");
-  const pin = String(postcode?.text || "").replace(/s/g, "");
+  const pin = String(postcode?.text || "").replace(/\s/g, "");
   return {
     city: place?.text || "",
     state: region?.text || "",

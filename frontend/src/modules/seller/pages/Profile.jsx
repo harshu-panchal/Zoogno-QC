@@ -958,7 +958,7 @@ const SellerProfile = () => {
                       inputMode="numeric"
                       maxLength={14}
                       value={formData.fssaiNumber || ""}
-                      onChange={(e) => setFormData((prev) => ({ ...prev, fssaiNumber: e.target.value.replace(/D/g, "").slice(0, 14) }))}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, fssaiNumber: e.target.value.replace(/\D/g, "").slice(0, 14) }))}
                       disabled={!isEditing}
                       placeholder="14 digits (required for food sellers)"
                       className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:bg-white focus:border-slate-300 transition-all disabled:opacity-70"

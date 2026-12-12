@@ -472,7 +472,7 @@ const AddressesPage = () => {
                         </div>
                         <div className="grid gap-2">
                             <Label htmlFor="pincode">Pincode</Label>
-                            <Input id="pincode" inputMode="numeric" maxLength={6} placeholder="6-digit PIN" value={addForm.pincode} onChange={e => setAddForm(f => ({ ...f, pincode: e.target.value.replace(/D/g, '').slice(0, 6) }))} />
+                            <Input id="pincode" inputMode="numeric" maxLength={6} placeholder="6-digit PIN" value={addForm.pincode} onChange={e => setAddForm(f => ({ ...f, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) }))} />
                         </div>
                     </div>
                     <DialogFooter>
@@ -554,7 +554,7 @@ const AddressesPage = () => {
                         </div>
                         <div className="grid gap-2">
                             <Label htmlFor="edit-pincode">Pincode</Label>
-                            <Input id="edit-pincode" inputMode="numeric" maxLength={6} placeholder="6-digit PIN" value={editForm.pincode} onChange={e => setEditForm(f => ({ ...f, pincode: e.target.value.replace(/D/g, '').slice(0, 6) }))} />
+                            <Input id="edit-pincode" inputMode="numeric" maxLength={6} placeholder="6-digit PIN" value={editForm.pincode} onChange={e => setEditForm(f => ({ ...f, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) }))} />
                         </div>
                     </div>
                     <DialogFooter>

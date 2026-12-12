@@ -53,7 +53,7 @@ const createInitialVerificationState = () => ({
 });
 
 const REQUIRED_DOCUMENT_CONFIG = [
-  { id: "tradeLicense", label: "Trade License" },
+  { id: "tradeLicense", label: "Trade License (optional)", optional: true },
   { id: "gstCertificate", label: "GST Certificate" },
   { id: "idProof", label: "ID Proof" },
   { id: "sellerImage", label: "Seller Photo" },
@@ -225,6 +225,7 @@ const Auth = () => {
 
   const getMissingRequiredDocuments = () =>
     REQUIRED_DOCUMENT_CONFIG.filter((doc) => {
+      if (doc.optional) return false;
       if (!hasGst && doc.id === "gstCertificate") return false;
       return !documents[doc.id];
     });
@@ -639,12 +640,8 @@ const Auth = () => {
             }
           }
           const fssai = (formData.fssaiNumber || "").trim();
-          if (fssai && !/^d{14}$/.test(fssai)) {
+          if (fssai && !/^\d{14}$/.test(fssai)) {
              toast.error("FSSAI licence number must be 14 digits.");
-             return;
-          }
-          if (!formData.tradeLicenseNumber.trim()) {
-             toast.error("Please enter your Trade License Number.");
              return;
           }
           const missingRequiredDocuments = getMissingRequiredDocuments();
@@ -1601,15 +1598,14 @@ const Auth = () => {
                       </p>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
-                        <div className="relative group">
+                        <div className="relative group self-center">
                           <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-violet-600 transition-colors">
                             <FileText size={18} />
                           </div>
                           <input
                             type="text"
                             name="tradeLicenseNumber"
-                            required
-                            placeholder="Trade License Number"
+                            placeholder="Trade License Number (optional)"
                             className="w-full pl-12 pr-6 py-3 bg-white border border-slate-200/80 rounded-2xl text-sm font-bold text-slate-800 shadow-[0_4px_12px_rgba(0,0,0,0.03)] outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-500 transition-all duration-300 placeholder:text-slate-400"
                             value={formData.tradeLicenseNumber}
                             onChange={handleChange}
@@ -1637,7 +1633,7 @@ const Auth = () => {
                           ))}
                         </div>
 
-                        <div className="relative group">
+                        <div className="relative group self-center">
                           <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-violet-600 transition-colors">
                             <FileText size={18} />
                           </div>
@@ -1649,7 +1645,7 @@ const Auth = () => {
                             placeholder={formData.businessType === "RESTAURANT" ? "FSSAI Licence Number (14 digits)" : "FSSAI Licence Number (optional)"}
                             className="w-full pl-12 pr-6 py-3 bg-white border border-slate-200/80 rounded-2xl text-sm font-bold text-slate-800 shadow-[0_4px_12px_rgba(0,0,0,0.03)] outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-500 transition-all duration-300 placeholder:text-slate-400"
                             value={formData.fssaiNumber || ""}
-                            onChange={(e) => setFormData({ ...formData, fssaiNumber: e.target.value.replace(/D/g, "").slice(0, 14) })}
+                            onChange={(e) => setFormData({ ...formData, fssaiNumber: e.target.value.replace(/\D/g, "").slice(0, 14) })}
                           />
                         </div>
 
