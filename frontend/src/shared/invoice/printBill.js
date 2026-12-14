@@ -1,4 +1,6 @@
 import axiosInstance from '@core/api/axios';
+import { buildEscPosBill, buildEscPosTestSlip, sendEscPosBytes } from './escposPrinter';
+import { readPrinterSettings } from './printerSettings';
 import { renderBillHtml, THERMAL_PAPER } from './renderBillHtml';
 
 /**
@@ -57,11 +59,23 @@ async function loadBillFrame(bill, format) {
 const safeName = (v) => String(v || 'bill').replace(/[^A-Za-z0-9._-]+/g, '-');
 
 /**
- * Print the bill (or several, for bulk printing) through the browser's print dialog. The page
- * is the paper size: A4, or 80/58 mm wide and as long as the slip (choose the thermal printer,
- * or "Save as PDF", in the dialog).
+ * Print the bill (or several, for bulk printing).
+ * When a thermal size (58mm/80mm) is chosen and direct USB/Serial ESC/POS mode is enabled in
+ * Printer Settings, sends raw ESC/POS bytes directly to the printer (silent, no browser dialog).
+ * Otherwise prints through the browser's print dialog.
  */
-export async function printBillHtml(bill, format = 'a4') {
+export async function printBillHtml(bill, format = 'a4', { forceBrowser = false } = {}) {
+    const settings = readPrinterSettings();
+    const isThermal = Boolean(THERMAL_PAPER[format]);
+    if (!forceBrowser && isThermal && settings.printMode !== 'browser') {
+        const bytes = buildEscPosBill(bill, {
+            paperWidth: format,
+            hasPaperCutter: settings.hasPaperCutter,
+        });
+        await sendEscPosBytes(bytes, settings);
+        return;
+    }
+
     const { frame } = await loadBillFrame(bill, format);
 
     const cleanup = () => setTimeout(() => frame.remove(), 500);
@@ -70,6 +84,53 @@ export async function printBillHtml(bill, format = 'a4') {
     frame.contentWindow.print();
     // Some browsers never fire afterprint; never leave the frame behind.
     setTimeout(() => frame.isConnected && frame.remove(), 60000);
+}
+
+/**
+ * Print a sample test slip using the provided (or saved) printer settings.
+ */
+export async function printThermalTestSlip(customSettings) {
+    const settings = customSettings || readPrinterSettings();
+    const width = THERMAL_PAPER[settings.paperWidth] ? settings.paperWidth : '80mm';
+
+    if (settings.printMode === 'usb' || settings.printMode === 'serial') {
+        const bytes = buildEscPosTestSlip({
+            paperWidth: width,
+            hasPaperCutter: Boolean(settings.hasPaperCutter),
+            printerName: settings.printerName,
+        });
+        await sendEscPosBytes(bytes, settings);
+        return;
+    }
+
+    const sampleBill = {
+        brand: { name: 'ZOOGNO' },
+        title: 'PRINTER TEST SLIP',
+        orderId: 'TEST-PRINT',
+        invoice: { documentNo: `TEST-${width.toUpperCase()}`, issuedAt: new Date().toISOString() },
+        merchant: { label: 'Printer configuration', name: settings.printerName || 'Browser Print Dialog' },
+        sections: [
+            {
+                heading: 'TEST RECEIPT',
+                supplierName: `Paper width: ${width === '58mm' ? '58 mm (POS58L)' : '80 mm'}`,
+                documentNo: 'ALIGN-OK',
+                issuedAt: new Date().toISOString(),
+                showTax: false,
+                lines: [
+                    { description: 'Sample Item 1 (Width Check)', quantity: 1, unitPrice: 100, total: 100 },
+                    { description: 'Sample Item 2 (Tear / Cut)', quantity: 2, unitPrice: 50, total: 100 },
+                ],
+                totals: { taxableValue: 200, total: 200 },
+            },
+        ],
+        summary: [{ label: 'Test Total', amount: 200 }],
+        grandTotal: 200,
+        amountInWords: 'Rupees Two Hundred Only',
+        payment: { mode: 'TEST', status: settings.hasPaperCutter ? 'Auto-cutter ON' : 'Manual tear-off' },
+        footnotes: ['If this slip fits neatly inside the paper edges, your width setting is ready.'],
+    };
+
+    await printBillHtml(sampleBill, width, { forceBrowser: true });
 }
 
 // A PDF page can be at most 200 inches (5080 mm) long; a thermal slip longer than this (hundreds

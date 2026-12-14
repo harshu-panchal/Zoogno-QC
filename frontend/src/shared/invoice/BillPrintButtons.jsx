@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { useToast } from '@shared/components/ui/Toast';
 import { cn } from '@/lib/utils';
 import { downloadBillPdf, fetchOrderBill, printBillHtml } from './printBill';
+import { PRINTER_SETTINGS_EVENT, readPrinterSettings } from './printerSettings';
 
 /**
  * The order's GST bill: pick the paper size (A4, 80 mm or 58 mm thermal), then Print or
@@ -49,6 +50,17 @@ const BillPrintButtons = ({
     const { showToast } = useToast();
     const [format, setFormatState] = useState(() => readSavedFormat(formats));
     const [busy, setBusy] = useState(null); // 'print' | 'pdf'
+
+    useEffect(() => {
+        const onSettingsChange = (e) => {
+            const width = e?.detail?.paperWidth || readPrinterSettings().paperWidth;
+            if (formats.includes(width)) {
+                setFormatState(width);
+            }
+        };
+        window.addEventListener(PRINTER_SETTINGS_EVENT, onSettingsChange);
+        return () => window.removeEventListener(PRINTER_SETTINGS_EVENT, onSettingsChange);
+    }, [formats]);
 
     const setFormat = (f) => {
         setFormatState(f);

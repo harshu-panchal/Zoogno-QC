@@ -26,12 +26,15 @@ import {
   Upload,
   Sparkles,
   Check,
+  Printer,
 } from "lucide-react";
 import { sellerApi } from "../services/sellerApi";
 import { toast } from "sonner";
 import Card from "@shared/components/ui/Card";
 import Button from "@shared/components/ui/Button";
 import Modal from "@shared/components/ui/Modal";
+import PrinterSettingsModal from "@shared/invoice/PrinterSettingsModal";
+import { readPrinterSettings } from "@shared/invoice/printerSettings";
 import MapPicker from "../../../shared/components/MapPicker";
 
 // The seller's GST verification state as shown next to the GSTIN.
@@ -53,6 +56,8 @@ const SellerProfile = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isMapOpen, setIsMapOpen] = useState(false);
+  const [printerSettings, setPrinterSettings] = useState(() => readPrinterSettings());
+  const [isPrinterSettingsOpen, setIsPrinterSettingsOpen] = useState(false);
 
   // Bank/UPI details are the payout destination — editing them is gated behind its own
   // OTP step-up verification, independent of the general "Edit Profile" toggle above.
@@ -600,7 +605,18 @@ const SellerProfile = () => {
           </div>
 
           {/* Action Button */}
-          <div className="pb-2 md:pb-4 w-full md:w-auto">
+          <div className="pb-2 md:pb-4 w-full md:w-auto flex flex-col sm:flex-row gap-3">
+            <Button
+              type="button"
+              onClick={() => setIsPrinterSettingsOpen(true)}
+              className="w-full md:w-auto bg-white/10 backdrop-blur-md text-white border border-white/20 hover:bg-white hover:text-slate-950 transition-all rounded-lg px-5 py-4 md:py-5 flex items-center justify-center gap-2.5 font-black tracking-[1.5px] text-xs shadow-[0_20px_40px_rgba(0,0,0,0.1)] whitespace-nowrap"
+            >
+              <Printer size={18} />
+              <span>PRINTER</span>
+              <span className="rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold uppercase">
+                {printerSettings.paperWidth}
+              </span>
+            </Button>
             {!isEditing ? (
               <Button
                 onClick={() => setIsEditing(true)}
@@ -1429,6 +1445,11 @@ const SellerProfile = () => {
           )}
         </div>
       </Modal>
+      <PrinterSettingsModal
+        open={isPrinterSettingsOpen}
+        onClose={() => setIsPrinterSettingsOpen(false)}
+        onSave={setPrinterSettings}
+      />
     </div>
   );
 };

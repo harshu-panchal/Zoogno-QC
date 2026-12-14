@@ -50,6 +50,8 @@ import BasketManualSelectModal from '../components/BasketManualSelectModal';
 import { generateInvoicePdf } from '@/shared/utils/invoiceGenerator';
 import { generateAdminInvoicePdf } from '@/shared/utils/adminInvoiceGenerator';
 import BillPrintButtons from '@/shared/invoice/BillPrintButtons';
+import PrinterSettingsModal from '@/shared/invoice/PrinterSettingsModal';
+import { readPrinterSettings } from '@/shared/invoice/printerSettings';
 import { fetchOrderBill, printBillHtml, printPdfDoc } from '@/shared/invoice/printBill';
 import { isGstOnTop } from '@/shared/utils/orderGst';
 import { useSettings } from '@core/context/SettingsContext';
@@ -158,6 +160,8 @@ const Orders = () => {
     const prepEnabled = prepConfig.enabled !== false;
     const prepDefaultMinutes = Number(prepConfig.defaultPrepMinutes) || 10;
     const prepMaxMinutes = Number(prepConfig.maxPrepMinutes) || 20;
+    const [printerSettings, setPrinterSettings] = useState(() => readPrinterSettings());
+    const [isPrinterSettingsOpen, setIsPrinterSettingsOpen] = useState(false);
     const [orders, setOrders] = useState([]);
     const [summary, setSummary] = useState({
         totalOrders: 0,
@@ -845,6 +849,18 @@ const Orders = () => {
                     </div>
                     <div className="flex gap-2 flex-shrink-0">
                         <Button
+                            onClick={() => setIsPrinterSettingsOpen(true)}
+                            variant="outline"
+                            title="Printer settings"
+                            className="flex items-center space-x-1.5 sm:space-x-2 px-3 py-2 sm:px-4 sm:py-2.5 rounded-lg text-xs sm:text-sm font-bold text-slate-700 bg-white hover:bg-slate-50 border-slate-200"
+                        >
+                            <HiOutlinePrinter className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                            <span className="hidden sm:inline">PRINTER</span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-600 uppercase">
+                                {printerSettings.paperWidth}
+                            </span>
+                        </Button>
+                        <Button
                             onClick={bulkPrintInvoices}
                             variant="outline"
                             className="flex items-center space-x-1.5 sm:space-x-2 px-3 py-2 sm:px-5 sm:py-2.5 rounded-lg text-xs sm:text-sm font-bold text-brand-600 bg-brand-50 hover:bg-brand-100 border-brand-200"
@@ -1184,7 +1200,7 @@ const Orders = () => {
                                                                     <div onClick={(e) => e.stopPropagation()}>
                                                                         <BillPrintButtons
                                                                             orderId={order.id || order._id}
-                                                                            formats={['80mm']}
+                                                                            formats={[printerSettings.paperWidth]}
                                                                             allowIssue
                                                                             confirmIssue={false}
                                                                             label={null}
@@ -1878,6 +1894,11 @@ const Orders = () => {
                     </div>
                 )}
             </AnimatePresence>
+            <PrinterSettingsModal
+                open={isPrinterSettingsOpen}
+                onClose={() => setIsPrinterSettingsOpen(false)}
+                onSave={setPrinterSettings}
+            />
         </div>
     );
 };
