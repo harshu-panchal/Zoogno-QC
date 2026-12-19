@@ -71,6 +71,17 @@ export function buildMessage(otp) {
     }
   });
 
+  // Web OTP API (Chrome on Android auto-fills the code from the SMS): the message must END with
+  // "@<site domain> #<code>". Off unless SMS_WEB_OTP_DOMAIN is set, because the DLT-approved
+  // template has to contain this line too, or the operator rejects the SMS (template mismatch).
+  const webOtpDomain = String(process.env.SMS_WEB_OTP_DOMAIN || "")
+    .trim()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "");
+  if (webOtpDomain && !msg.includes(`@${webOtpDomain} #`)) {
+    msg = `${msg.trimEnd()}\n\n@${webOtpDomain} #${otp}`;
+  }
+
   return msg;
 }
 
