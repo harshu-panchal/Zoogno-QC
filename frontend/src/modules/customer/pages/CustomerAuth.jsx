@@ -129,6 +129,7 @@ const CustomerAuth = () => {
                 }
             }
             setShowName(false);
+            setFormData((prev) => ({ ...prev, otp: '' }));
             setShowOtp(true);
             setTimer(30);
             toast.success('OTP sent!');
@@ -193,6 +194,40 @@ const CustomerAuth = () => {
 
 
 
+    const otpLength = otpProvider === 'firebase' ? 6 : 4;
+
+    // Fill the code in automatically when the SMS arrives. Chrome's Web OTP API reads
+    // SMS that end with "@<site-domain> #<code>"; other keyboards/browsers use the
+    // autocomplete="one-time-code" attribute on the first box instead.
+    useEffect(() => {
+        if (!showOtp || !('OTPCredential' in window)) return undefined;
+        const controller = new AbortController();
+        navigator.credentials
+            .get({ otp: { transport: ['sms'] }, signal: controller.signal })
+            .then((credential) => {
+                const code = String(credential?.code || '').replace(/\D/g, '');
+                if (code) setFormData((prev) => ({ ...prev, otp: code.slice(0, otpLength) }));
+            })
+            .catch(() => { });
+        return () => controller.abort();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showOtp]);
+
+    // Autofill / paste can drop the whole code into one box: spread it across all boxes.
+    const handleOtpChange = (e, i) => {
+        const digits = e.target.value.replace(/\D/g, '');
+        if (digits.length > 1 && i === 0) {
+            setFormData({ ...formData, otp: digits.slice(0, otpLength) });
+            e.target.parentElement.children[Math.min(digits.length, otpLength) - 1]?.focus();
+            return;
+        }
+        const digit = digits.slice(-1);
+        const otpArr = Array.from({ length: otpLength }, (_, k) => formData.otp[k] || ' ');
+        otpArr[i] = digit || ' ';
+        setFormData({ ...formData, otp: otpArr.join('').replace(/\s+$/, '') });
+        if (digit && i < otpLength - 1) e.target.nextElementSibling?.focus();
+    };
+
     const handleNameSubmit = (e) => {
         e.preventDefault();
         if (formData.name.trim().length < 2) {
@@ -209,7 +244,6 @@ const CustomerAuth = () => {
         setIsNewUser(null);
     };
 
-    const otpLength = otpProvider === 'firebase' ? 6 : 4;
 
     return (
         <div className="fixed inset-0 flex justify-center bg-black font-['Outfit',_sans-serif]">
@@ -390,20 +424,16 @@ const CustomerAuth = () => {
                                                 key={i}
                                                 type="tel"
                                                 inputMode="numeric"
-                                                maxLength={1}
+                                                autoComplete={i === 0 ? 'one-time-code' : 'off'}
+                                                maxLength={i === 0 ? otpLength : 1}
+                                                value={(formData.otp[i] || '').trim()}
                                                 className="h-[60px] w-[52px] rounded-xl border border-gray-200 bg-white text-center text-[22px] text-gray-800 shadow-sm outline-none focus:border-[var(--primary)]"
                                                 onKeyDown={(e) => {
                                                     if (e.key === 'Backspace' && !e.target.value && i > 0) {
                                                         e.target.previousElementSibling.focus();
                                                     }
                                                 }}
-                                                onChange={(e) => {
-                                                    const val = e.target.value;
-                                                    if (val && i < otpLength - 1) e.target.nextElementSibling.focus();
-                                                    const otpArr = formData.otp.split('');
-                                                    otpArr[i] = val;
-                                                    setFormData({ ...formData, otp: otpArr.join('') });
-                                                }}
+                                                onChange={(e) => handleOtpChange(e, i)}
                                             />
                                         ))}
                                     </div>

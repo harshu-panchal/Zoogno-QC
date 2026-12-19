@@ -326,11 +326,17 @@ export function formatUsbDeviceName(device) {
     return vid && pid ? `USB Printer (${vid}:${pid})` : 'USB Thermal Printer';
 }
 
+// The device/port the user picked this session. Preferred over "the first authorized one", so an
+// old pairing (a previous printer, a dead COM port) never hijacks the print.
+let pickedUsbDevice = null;
+let pickedSerialPort = null;
+
 export async function requestUsbPrinter() {
     if (!supportsWebUsb()) {
         throw new Error('WebUSB is not supported in this browser. Use Chrome or Edge on desktop.');
     }
     const device = await navigator.usb.requestDevice({ filters: [] });
+    pickedUsbDevice = device;
     return {
         printerName: formatUsbDeviceName(device),
         usbVendorId: device.vendorId ?? null,
@@ -343,6 +349,7 @@ export async function requestSerialPrinter() {
         throw new Error('Web Serial is not supported in this browser. Use Chrome or Edge on desktop.');
     }
     const port = await navigator.serial.requestPort();
+    pickedSerialPort = port;
     const info = typeof port.getInfo === 'function' ? port.getInfo() : {};
     const label =
         info.usbVendorId && info.usbProductId
@@ -355,24 +362,63 @@ export async function requestSerialPrinter() {
     };
 }
 
+const USB_PRINTER_CLASS = 7;
+
+// Prefer the printer-class interface (class 7); a composite device may also expose other bulk-out
+// endpoints (storage, serial) that are not the printer.
 function findUsbBulkOutEndpoint(device) {
     const config = device.configuration;
     if (!config) return null;
+    let fallback = null;
     for (const iface of config.interfaces || []) {
         for (const alt of iface.alternates || []) {
             for (const ep of alt.endpoints || []) {
                 if (ep.direction === 'out' && ep.type === 'bulk') {
-                    return { interfaceNumber: iface.interfaceNumber, alternateSetting: alt.alternateSetting, endpointNumber: ep.endpointNumber };
+                    const found = { interfaceNumber: iface.interfaceNumber, alternateSetting: alt.alternateSetting, endpointNumber: ep.endpointNumber };
+                    if (alt.interfaceClass === USB_PRINTER_CLASS) return found;
+                    if (!fallback) fallback = found;
                 }
             }
         }
     }
-    return null;
+    return fallback;
+}
+
+/** Turn the browser's terse USB / serial errors into something the user can act on. */
+export function explainPrinterError(err, mode) {
+    const name = err?.name || '';
+    const msg = String(err?.message || '');
+    if (err?.isPrinterError) return err;
+    let text = msg || 'Could not talk to the printer.';
+    if (mode === 'usb') {
+        if (name === 'SecurityError' || /access denied|unable to claim|claimInterface|protected/i.test(msg)) {
+            text =
+                'The browser cannot take control of this USB printer. On Windows the printer\'s own driver is holding it: ' +
+                'install the WinUSB driver for it (e.g. with Zadig), or switch to Browser Print. Also close other tabs/apps using the printer.';
+        } else if (name === 'NetworkError' || /transfer|disconnected|unable to open/i.test(msg)) {
+            text = 'USB printer did not respond. Check the cable and power, then reconnect it in Printer Settings.';
+        } else if (name === 'NotFoundError') {
+            text = 'USB printer not found. Reconnect it in Printer Settings.';
+        }
+    } else if (mode === 'serial') {
+        if (/failed to open serial port/i.test(msg) || name === 'NetworkError') {
+            text =
+                'Could not open the COM port. Make sure the printer is on and paired, that no other app is using the port, ' +
+                'and that the right COM port was picked (Bluetooth printers often add two COM ports: use the outgoing one).';
+        } else if (name === 'NotFoundError') {
+            text = 'Serial printer not found. Reconnect it in Printer Settings.';
+        }
+    }
+    const wrapped = new Error(text);
+    wrapped.isPrinterError = true;
+    wrapped.cause = err;
+    return wrapped;
 }
 
 async function writeUsbBytes(bytes, settings) {
     const devices = await getAuthorizedUsbPrinters();
     const device =
+        (pickedUsbDevice && devices.includes(pickedUsbDevice) ? pickedUsbDevice : null) ||
         devices.find(
             (d) =>
                 (settings.usbVendorId == null || d.vendorId === settings.usbVendorId) &&
@@ -399,7 +445,10 @@ async function writeUsbBytes(bytes, settings) {
             }
             const CHUNK = 4096;
             for (let i = 0; i < bytes.length; i += CHUNK) {
-                await device.transferOut(target.endpointNumber, bytes.slice(i, i + CHUNK));
+                const result = await device.transferOut(target.endpointNumber, bytes.slice(i, i + CHUNK));
+                if (result?.status && result.status !== 'ok') {
+                    throw new Error(`USB transfer failed (${result.status}). The printer may be out of paper, cover open or busy.`);
+                }
             }
         } finally {
             await device.releaseInterface(target.interfaceNumber).catch(() => {});
@@ -412,6 +461,7 @@ async function writeUsbBytes(bytes, settings) {
 async function writeSerialBytes(bytes, settings) {
     const ports = await getAuthorizedSerialPorts();
     const port =
+        (pickedSerialPort && ports.includes(pickedSerialPort) ? pickedSerialPort : null) ||
         ports.find((p) => {
             const info = typeof p.getInfo === 'function' ? p.getInfo() : {};
             return (
@@ -425,7 +475,12 @@ async function writeSerialBytes(bytes, settings) {
     }
 
     const baudRate = Number(settings.baudRate) || 9600;
-    await port.open({ baudRate });
+    try {
+        await port.open({ baudRate });
+    } catch (err) {
+        // A previous attempt left the port open: reuse it instead of failing.
+        if (!(err?.name === 'InvalidStateError' && port.writable)) throw err;
+    }
     const writer = port.writable.getWriter();
     try {
         await writer.write(bytes);
@@ -437,11 +492,19 @@ async function writeSerialBytes(bytes, settings) {
 
 export async function sendEscPosBytes(bytes, settings) {
     if (settings?.printMode === 'usb') {
-        await writeUsbBytes(bytes, settings);
+        try {
+            await writeUsbBytes(bytes, settings);
+        } catch (err) {
+            throw explainPrinterError(err, 'usb');
+        }
         return;
     }
     if (settings?.printMode === 'serial') {
-        await writeSerialBytes(bytes, settings);
+        try {
+            await writeSerialBytes(bytes, settings);
+        } catch (err) {
+            throw explainPrinterError(err, 'serial');
+        }
         return;
     }
     throw new Error('Direct ESC/POS printing requires USB or Serial mode.');
