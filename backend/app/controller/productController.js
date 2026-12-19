@@ -229,7 +229,7 @@ const RESTRICTED_MODERATION_FIELDS = [
   "lastSubmittedByRole",
 ];
 
-const HSN_PATTERN = /^(d{4}|d{6}|d{8})$/;
+const HSN_PATTERN = /^(\d{4}|\d{6}|\d{8})$/;
 
 function productTypeError(message) {
   const err = new Error(message);
