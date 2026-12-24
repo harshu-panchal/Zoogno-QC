@@ -182,6 +182,8 @@ export const placeOrder = async (req, res) => {
       paymentMode: paymentModeRaw,
       couponId,
       couponCode,
+      restaurantNote,
+      dontSendCutlery,
     } = req.body || {};
 
     const payload = validateWithJoi(createFinanceOrderSchema, {
@@ -196,6 +198,8 @@ export const placeOrder = async (req, res) => {
       tipAmount: Number(req.body?.tipAmount || 0),
       couponId,
       couponCode,
+      restaurantNote: typeof restaurantNote === "string" ? restaurantNote : "",
+      dontSendCutlery: Boolean(dontSendCutlery),
     });
 
     const idempotencyKey = String(req.headers?.["idempotency-key"] || "").trim() || null;

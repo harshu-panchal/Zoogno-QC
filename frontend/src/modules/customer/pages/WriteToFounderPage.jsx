@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useSettings } from '@core/context/SettingsContext';
 import { customerApi } from '../services/customerApi';
 import FounderEnvelope from '../components/FounderEnvelope';
+import founderPhoto from '@/assets/founder_ankit_rana.jpg';
 
 const MAX_LENGTH = 2000;
 
@@ -14,6 +15,7 @@ const WriteToFounderPage = () => {
     const [searchParams] = useSearchParams();
     const { settings } = useSettings();
     const appName = settings?.appName || 'Zoogno';
+    const founderAvatarSrc = settings?.founderAvatar || founderPhoto;
 
     const initialTab = searchParams.get('tab') === 'letters' ? 'letters' : 'intro';
     const [view, setView] = useState(initialTab); // 'intro' | 'compose' | 'letters'
@@ -279,17 +281,11 @@ const WriteToFounderPage = () => {
                                     >
                                         <div className="flex items-center gap-3 min-w-0">
                                             <div className="relative shrink-0">
-                                                {settings?.founderAvatar ? (
-                                                    <img
-                                                        src={settings.founderAvatar}
-                                                        alt="Ankit Rana"
-                                                        className="h-11 w-11 rounded-full object-cover ring-2 ring-[#0A361F]/15"
-                                                    />
-                                                ) : (
-                                                    <div className="h-11 w-11 rounded-full bg-gradient-to-br from-[#0A361F] to-[#1D7844] text-[#FDF8EE] flex items-center justify-center font-bold text-sm tracking-wide ring-2 ring-[#E9F9B8]">
-                                                        AR
-                                                    </div>
-                                                )}
+                                                <img
+                                                    src={founderAvatarSrc}
+                                                    alt="Ankit Rana"
+                                                    className="h-11 w-11 rounded-full object-cover object-top ring-2 ring-[#0A361F]/15"
+                                                />
                                                 <span
                                                     className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full bg-[#15803D] border-2 border-white"
                                                     aria-hidden="true"
@@ -513,17 +509,11 @@ const WriteToFounderPage = () => {
                                 <div className="px-6 pb-6 text-center">
                                     {/* Overlapping Circular Avatar */}
                                     <div className="relative inline-block -mt-14">
-                                        {settings?.founderAvatar ? (
-                                            <img
-                                                src={settings.founderAvatar}
-                                                alt="Ankit Rana"
-                                                className="h-24 w-24 rounded-full object-cover ring-4 ring-white shadow-lg mx-auto"
-                                            />
-                                        ) : (
-                                            <div className="h-24 w-24 rounded-full bg-gradient-to-br from-[#0D4A29] via-[#15713E] to-[#1E874B] text-[#FDF8EE] flex items-center justify-center font-bold text-2xl tracking-wider ring-4 ring-white shadow-lg mx-auto">
-                                                AR
-                                            </div>
-                                        )}
+                                        <img
+                                            src={founderAvatarSrc}
+                                            alt="Ankit Rana"
+                                            className="h-24 w-24 rounded-full object-cover object-top ring-4 ring-white shadow-lg mx-auto"
+                                        />
                                         <span className="absolute bottom-1 right-1 h-7 w-7 rounded-full bg-[#E9F9B8] text-[#0A361F] flex items-center justify-center border-2 border-white shadow-sm">
                                             <Heart size={13} className="fill-current" />
                                         </span>
