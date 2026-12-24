@@ -669,6 +669,16 @@ const orderSchema = new mongoose.Schema(
       lat: Number,
       lng: Number,
     },
+    restaurantNote: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: "",
+    },
+    dontSendCutlery: {
+      type: Boolean,
+      default: false,
+    },
   },
   { timestamps: true },
 );
