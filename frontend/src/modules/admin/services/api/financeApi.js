@@ -91,6 +91,13 @@ export const adminFinanceApi = {
     getInvoice: (invoiceId) =>
         axiosInstance.get(`/admin/finance/invoices/${encodeURIComponent(invoiceId)}`),
 
+    // Zoogno's own documents under its GSTIN: ZF (restaurant orders, 9(5)), ZS (order fees),
+    // CR / CU (commission to registered / unregistered sellers). `series` is a comma list.
+    getZoognoDocuments: (params) =>
+        axiosInstance.get('/admin/finance/zoogno-documents', { params }),
+    getZoognoDocument: (documentId) =>
+        axiosInstance.get(`/admin/finance/zoogno-documents/${encodeURIComponent(documentId)}`),
+
     // GST Report Downloads (individual CSVs, or &format=json for the JSON equivalent)
     downloadGstReport: (reportType, params = {}) =>
         axiosInstance.get('/admin/finance/gst/download', {

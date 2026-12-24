@@ -45,7 +45,11 @@ import {
     updatePlatformSettings,
     deleteSeller,
     forceToggleStoreStatus,
-    updateSellerStorefrontImage
+    updateSellerTaxTreatment,
+    updateSellerStorefrontImage,
+    listSellerGstReview,
+    getSellerGst,
+    updateSellerGstDetails
 } from "../controller/adminController.js";
 import {
     exportAdminFinanceStatementController,
@@ -66,6 +70,8 @@ import {
     deleteGstExportTemplateController,
     listAdminInvoicesController,
     getAdminInvoiceController,
+    listZoognoDocumentsController,
+    getZoognoDocumentController,
 } from "../controller/adminFinanceController.js";
 import qrBagsAdminRoutes from "./qrBagsAdminRoutes.js";
 import basketsAdminRoutes from "./basketsAdminRoutes.js";
@@ -212,6 +218,10 @@ router.get("/sellers", verifyToken, allowRoles("admin"), getSellers);
 router.get("/sellers/locations", verifyToken, allowRoles("admin"), getSellerLocations);
 router.get("/sellers/active", verifyToken, allowRoles("admin"), getActiveSellers);
 router.get("/sellers/pending", verifyToken, allowRoles("admin"), getPendingSellers);
+// Seller GST details & verification (static path must stay above the /sellers/:id routes).
+router.get("/sellers/gst-review", verifyToken, allowRoles("admin"), listSellerGstReview);
+router.get("/sellers/:id/gst", verifyToken, allowRoles("admin"), getSellerGst);
+router.patch("/sellers/:id/gst", verifyToken, allowRoles("admin"), updateSellerGstDetails);
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -219,6 +229,7 @@ router.patch("/sellers/approve/:id", verifyToken, allowRoles("admin"), approveSe
 router.delete("/sellers/reject/:id", verifyToken, allowRoles("admin"), rejectSellerApplication);
 router.delete("/sellers/:id", verifyToken, allowRoles("admin"), deleteSeller);
 router.patch("/sellers/:id/store-status", verifyToken, allowRoles("admin"), forceToggleStoreStatus);
+router.patch("/sellers/:id/tax-treatment", verifyToken, allowRoles("admin"), updateSellerTaxTreatment);
 router.patch("/sellers/:id/storefront-image", verifyToken, allowRoles("admin"), upload.single("storefrontImage"), updateSellerStorefrontImage);
 
 router.get(
@@ -321,6 +332,9 @@ router.get("/finance/gst/transactions", verifyToken, allowRoles("admin"), listGs
 // ?search=<either number|order id|seller>&sellerId&docType&status&financialYear&startDate&endDate&page&limit
 router.get("/finance/invoices", verifyToken, allowRoles("admin"), listAdminInvoicesController);
 router.get("/finance/invoices/:invoiceId", verifyToken, allowRoles("admin"), getAdminInvoiceController);
+// Zoogno's own documents (ZF / ZS / CR / CU) - a separate register from the sellers' invoices.
+router.get("/finance/zoogno-documents", verifyToken, allowRoles("admin"), listZoognoDocumentsController);
+router.get("/finance/zoogno-documents/:documentId", verifyToken, allowRoles("admin"), getZoognoDocumentController);
 
 // GST CSV / JSON Downloads + CA Package
 // ?reportType=seller_sales|documents_issued|service_invoice|commission|settlement|reconciliation|ca_package

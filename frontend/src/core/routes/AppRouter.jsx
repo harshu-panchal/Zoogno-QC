@@ -56,6 +56,7 @@ const PaymentStatusPage = lazy(() => import('../../modules/customer/pages/Paymen
 const SearchPage = lazy(() => import('../../modules/customer/pages/SearchPage'));
 const WalletPage = lazy(() => import('../../modules/customer/pages/WalletPage'));
 const StorefrontPage = lazy(() => import('../../modules/customer/pages/StorefrontPage'));
+const WriteToFounderPage = lazy(() => import('../../modules/customer/pages/WriteToFounderPage'));
 
 // Lazy load heavy modules
 const SellerModule = lazy(() => import('../../modules/seller/routes/index'));
@@ -180,6 +181,10 @@ const AppRouter = () => {
                 {
                     path: 'product/:id/reviews',
                     element: <ProductReviewsPage />
+                },
+                {
+                    path: 'write-to-founder',
+                    element: <ProtectedRoute><WriteToFounderPage /></ProtectedRoute>
                 },
                 {
                     element: <CustomerLayoutWrapper />,

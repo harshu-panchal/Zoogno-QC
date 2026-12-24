@@ -147,6 +147,10 @@ const gstTransactionSchema = new mongoose.Schema(
     unit: { type: String, default: "NOS" },
 
     // ── Tax Amounts (all in INR, 2 decimal places) ─────────────────────────────
+    // GST-inclusive value before the seller's discount. Absent on rows written when GST was
+    // still added on top of the price.
+    grossValue: { type: Number },
+    discountAmount: { type: Number },
     taxableValue: { type: Number, default: 0 },
     gstRate: { type: Number, default: 0 },      // Total GST rate %
 
@@ -172,6 +176,9 @@ const gstTransactionSchema = new mongoose.Schema(
     tcsApplicable: { type: Boolean, default: false },
     tcsRate: { type: Number, default: 0 },       // e.g. 1%
     tcsAmount: { type: Number, default: 0 },
+    tcsTaxableValue: { type: Number, default: 0 },    // Net value TCS was withheld on
+    tcsReversedTaxableValue: { type: Number, default: 0 }, // Credit notes only
+    tcsReversedAmount: { type: Number, default: 0 },       // Credit notes only
     tcsGstin: { type: String },                  // Zoogno's TCS GSTIN (may differ from main)
 
     // ── Service-specific (for ZOOGNO_SERVICE_SALE) ────────────────────────────

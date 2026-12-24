@@ -281,7 +281,7 @@ export class OrderReturnService {
       (sum, item) => sum + (item.price || 0) * (item.quantity || 0),
       0,
     );
-    const discountRefund = computeProportionalDiscountRefund(order, grossReturnValue);
+    const discountRefund = computeProportionalDiscountRefund(order, grossReturnValue, order.returnItems);
     const refundAmount = discountRefund.customerRefundAmount;
 
     const settings = await Setting.findOne({});

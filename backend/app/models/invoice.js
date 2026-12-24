@@ -29,6 +29,8 @@ const lineSchema = new mongoose.Schema(
     hsnSac: String,
     quantity: Number,
     unitPrice: Number,
+    grossValue: Number,
+    discountAmount: Number,
     taxableValue: Number,
     gstRate: Number,
     cgstAmount: Number,
@@ -96,6 +98,11 @@ const invoiceSchema = new mongoose.Schema(
     customerName: { type: String },
     placeOfSupply: { type: String },
     placeOfSupplyCode: { type: String },
+    isInterState: { type: Boolean, default: false },
+    // Delivery State / PIN the customer confirmed (empty on orders placed before capture)
+    customerState: { type: String },
+    customerStateCode: { type: String },
+    customerPincode: { type: String },
 
     issuedAt: { type: Date, required: true, index: true },
     issueTrigger: { type: String, enum: ALL_INVOICE_ISSUE_TRIGGERS },

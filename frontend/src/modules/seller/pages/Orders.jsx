@@ -49,6 +49,11 @@ import OrderBasketScannerModal from '../components/OrderBasketScannerModal';
 import BasketManualSelectModal from '../components/BasketManualSelectModal';
 import { generateInvoicePdf } from '@/shared/utils/invoiceGenerator';
 import { generateAdminInvoicePdf } from '@/shared/utils/adminInvoiceGenerator';
+import BillPrintButtons from '@/shared/invoice/BillPrintButtons';
+import PrinterSettingsModal from '@/shared/invoice/PrinterSettingsModal';
+import { readPrinterSettings } from '@/shared/invoice/printerSettings';
+import { fetchOrderBill, printBillHtml, printPdfDoc } from '@/shared/invoice/printBill';
+import { isGstOnTop } from '@/shared/utils/orderGst';
 import { useSettings } from '@core/context/SettingsContext';
 import { generateBagQRDataURL } from '@/shared/utils/qrBagUtils';
 import { createPortal } from 'react-dom';
@@ -155,6 +160,8 @@ const Orders = () => {
     const prepEnabled = prepConfig.enabled !== false;
     const prepDefaultMinutes = Number(prepConfig.defaultPrepMinutes) || 10;
     const prepMaxMinutes = Number(prepConfig.maxPrepMinutes) || 20;
+    const [printerSettings, setPrinterSettings] = useState(() => readPrinterSettings());
+    const [isPrinterSettingsOpen, setIsPrinterSettingsOpen] = useState(false);
     const [orders, setOrders] = useState([]);
     const [summary, setSummary] = useState({
         totalOrders: 0,
@@ -300,9 +307,12 @@ const Orders = () => {
             const formattedOrders = (rawOrders || []).map(order => {
                 const bd = order.paymentBreakdown || order.pricing || {};
                 const productSubtotal = Number(bd.productSubtotal || order.items?.reduce((s, i) => s + (Number(i.price || 0) * Number(i.quantity || 1)), 0) || 0);
-                const sellerDiscount = Number(bd.sellerFundedDiscount || bd.offerDiscount || 0);
+                // Only the seller-funded part: a platform-funded offer does not reduce the payout.
+                const sellerDiscount = Number(bd.sellerFundedDiscount || 0);
+                const commissionGst = Number(bd.commissionGstAmount || 0);
+                const tcs = Number(bd.tcsAmount || 0);
                 const commission = Number(bd.adminProductCommissionTotal || 0);
-                const sellerPayout = Number(bd.sellerPayoutTotal || (productSubtotal - sellerDiscount - commission) || 0);
+                const sellerPayout = Number(bd.sellerPayoutTotal || (productSubtotal - sellerDiscount - commission - commissionGst - tcs) || 0);
 
                 return {
                     id: order.orderId,
@@ -350,6 +360,9 @@ const Orders = () => {
                         itemTotal: productSubtotal,
                         sellerDiscount,
                         commission,
+                        commissionGst,
+                        tcs,
+                        tcsRate: Number(bd.tcsRate || 0),
                         sellerPayout,
                         tax: order.pricing?.taxTotal || 0,
                         grandTotal: Number(bd.grandTotal || order.pricing?.total || 0),
@@ -782,11 +795,29 @@ const Orders = () => {
             return;
         }
         try {
+            // Orders priced with GST on top print their GST bill (from the issued documents); the
+            // older orders keep the PDF invoices. Bills not issued yet are skipped, never issued here.
+            const gstOrders = filteredOrders.filter(isGstOnTop);
+            const legacyOrders = filteredOrders.filter((o) => !isGstOnTop(o));
             showToast(`Generating invoices for ${filteredOrders.length} orders...`, "info");
+
+            if (gstOrders.length > 0) {
+                const results = await Promise.allSettled(gstOrders.map((o) => fetchOrderBill(o.id || o._id)));
+                const bills = results
+                    .filter((r) => r.status === "fulfilled" && r.value?.available)
+                    .map((r) => r.value);
+                const skipped = gstOrders.length - bills.length;
+                if (bills.length > 0) await printBillHtml(bills, "a4");
+                if (skipped > 0) {
+                    showToast(`${skipped} order(s) skipped: their tax invoice is not issued yet`, "warning");
+                }
+            }
+            if (legacyOrders.length === 0) return;
+
             const { jsPDF } = await import('jspdf');
             const doc = new jsPDF();
-            for (let i = 0; i < filteredOrders.length; i++) {
-                const order = filteredOrders[i];
+            for (let i = 0; i < legacyOrders.length; i++) {
+                const order = legacyOrders[i];
                 if (i > 0) doc.addPage();
 
                 // Seller Invoice
@@ -797,8 +828,7 @@ const Orders = () => {
                 // Admin Invoice
                 await generateAdminInvoicePdf(order, settings, true, doc);
             }
-            doc.save(`Bulk_Invoices_${new Date().toISOString().slice(0, 10)}.pdf`);
-            showToast("Bulk invoices printed successfully", "success");
+            await printPdfDoc(doc, `Bulk_Invoices_${new Date().toISOString().slice(0, 10)}.pdf`);
         } catch (error) {
             console.error("Failed to generate bulk invoices", error);
             showToast("Failed to generate bulk invoices", "error");
@@ -818,6 +848,18 @@ const Orders = () => {
                         <p className="text-slate-600 text-sm sm:text-base mt-0.5 font-medium">Process and track your customer orders with ease.</p>
                     </div>
                     <div className="flex gap-2 flex-shrink-0">
+                        <Button
+                            onClick={() => setIsPrinterSettingsOpen(true)}
+                            variant="outline"
+                            title="Printer settings"
+                            className="flex items-center space-x-1.5 sm:space-x-2 px-3 py-2 sm:px-4 sm:py-2.5 rounded-lg text-xs sm:text-sm font-bold text-slate-700 bg-white hover:bg-slate-50 border-slate-200"
+                        >
+                            <HiOutlinePrinter className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                            <span className="hidden sm:inline">PRINTER</span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-600 uppercase">
+                                {printerSettings.paperWidth}
+                            </span>
+                        </Button>
                         <Button
                             onClick={bulkPrintInvoices}
                             variant="outline"
@@ -1154,6 +1196,19 @@ const Orders = () => {
                                                                 >
                                                                     <HiOutlineEye className="h-4 w-4" />
                                                                 </button>
+                                                                {isGstOnTop(order) ? (
+                                                                    <div onClick={(e) => e.stopPropagation()}>
+                                                                        <BillPrintButtons
+                                                                            orderId={order.id || order._id}
+                                                                            formats={[printerSettings.paperWidth]}
+                                                                            allowIssue
+                                                                            confirmIssue={false}
+                                                                            label={null}
+                                                                            buttonClassName="px-2 py-1 text-[11px]"
+                                                                        />
+                                                                    </div>
+                                                                ) : (
+                                                                <>
                                                                 <button
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
@@ -1168,18 +1223,26 @@ const Orders = () => {
                                                                     onClick={async (e) => {
                                                                         e.stopPropagation();
                                                                         try {
-                                                                            const res = await sellerApi.getLabelData(order.id);
-                                                                            const labelData = res.data?.data || {};
-                                                                            generateInvoicePdf(order, settings, false, null, labelData.bagId, labelData.basketId);
+                                                                            let labelData = {};
+                                                                            try {
+                                                                                const res = await sellerApi.getLabelData(order.id);
+                                                                                labelData = res.data?.data || {};
+                                                                            } catch {
+                                                                                /* print without bag/basket ids */
+                                                                            }
+                                                                            const pdf = await generateInvoicePdf(order, settings, true, null, labelData.bagId, labelData.basketId);
+                                                                            await printPdfDoc(pdf, `Invoice_${order.id}.pdf`);
                                                                         } catch (err) {
-                                                                            generateInvoicePdf(order, settings);
+                                                                            showToast("Could not print the invoice", "error");
                                                                         }
                                                                     }}
                                                                     className="p-1.5 hover:bg-white hover:text-brand-600 rounded-lg transition-all text-slate-600 shadow-sm ring-1 ring-slate-100"
-                                                                    title="Download Invoice"
+                                                                    title="Print Invoice"
                                                                 >
                                                                     <HiOutlinePrinter className="h-4 w-4" />
                                                                 </button>
+                                                                </>
+                                                                )}
                                                                 {order.status === 'Pending' && (
                                                                     <>
                                                                         <button
@@ -1384,13 +1447,31 @@ const Orders = () => {
                                             </div>
                                         </div>
                                         <div className="flex gap-2 items-center">
+                                            {isGstOnTop(selectedOrder) ? (
+                                                <BillPrintButtons
+                                                    orderId={selectedOrder.id || selectedOrder._id}
+                                                    formats={['80mm', '58mm', 'a4']}
+                                                    allowIssue
+                                                    confirmIssue={false}
+                                                    label={null}
+                                                    buttonClassName="px-2 py-1 text-[11px]"
+                                                />
+                                            ) : (
                                             <button
-                                                onClick={() => generateInvoicePdf(selectedOrder, settings, false, null, linkedBag, linkedBasket)}
+                                                onClick={async () => {
+                                                    try {
+                                                        const pdf = await generateInvoicePdf(selectedOrder, settings, true, null, linkedBag, linkedBasket);
+                                                        await printPdfDoc(pdf, `Invoice_${selectedOrder.id}.pdf`);
+                                                    } catch {
+                                                        showToast("Could not print the invoice", "error");
+                                                    }
+                                                }}
                                                 className="p-2 hover:bg-brand-50 hover:text-brand-600 rounded-xl transition-colors text-slate-500 shadow-sm ring-1 ring-slate-200"
                                                 title="Download Invoice"
                                             >
                                                 <HiOutlinePrinter className="h-4 w-4 sm:h-5 sm:w-5" />
                                             </button>
+                                            )}
                                             <button onClick={() => setIsDetailsModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-600">
                                                 <HiOutlineXMark className="h-5 w-5" />
                                             </button>
@@ -1652,6 +1733,18 @@ const Orders = () => {
                                                                 <span className="font-black">-₹{Number(selectedOrder.bill.commission).toFixed(2)}</span>
                                                             </div>
                                                         )}
+                                                        {Number(selectedOrder.bill?.commissionGst || 0) > 0 && (
+                                                            <div className="flex justify-between text-xs text-slate-500">
+                                                                <span className="font-bold">GST on Commission (18%)</span>
+                                                                <span className="font-black">-₹{Number(selectedOrder.bill.commissionGst).toFixed(2)}</span>
+                                                            </div>
+                                                        )}
+                                                        {Number(selectedOrder.bill?.tcs || 0) > 0 && (
+                                                            <div className="flex justify-between text-xs text-slate-500">
+                                                                <span className="font-bold">GST TCS ({selectedOrder.bill.tcsRate}%)</span>
+                                                                <span className="font-black">-₹{Number(selectedOrder.bill.tcs).toFixed(2)}</span>
+                                                            </div>
+                                                        )}
                                                         <div className="h-px bg-primary/10 my-2" />
                                                         <div className="flex justify-between text-sm">
                                                             <span className="font-black text-slate-900">Your Settlement Payout</span>
@@ -1801,6 +1894,11 @@ const Orders = () => {
                     </div>
                 )}
             </AnimatePresence>
+            <PrinterSettingsModal
+                open={isPrinterSettingsOpen}
+                onClose={() => setIsPrinterSettingsOpen(false)}
+                onSave={setPrinterSettings}
+            />
         </div>
     );
 };

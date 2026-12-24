@@ -197,12 +197,15 @@ describe("Structured Best Offers & Discount Accounting", () => {
 
     // Commission 10% of 200 = 20; logistics margin = 30 - 20 = 10; pre-discount = 30
     // Coupon = 15 (100% platform funded) -> platformTotalEarning = 30 - 15 = 15
-    expect(breakdown.sellerPayoutTotal).toBe(180);
+    expect(breakdown.sellerPayoutTotal).toBe(176.4); // net of 3.6 GST on commission
     expect(breakdown.platformFundedDiscount).toBe(15);
     expect(breakdown.platformTotalEarning).toBe(15);
     expect(breakdown.grandTotal).toBe(215); // 200 + 30 - 15
     expect(
-      breakdown.sellerPayoutTotal + breakdown.riderPayoutTotal + breakdown.platformTotalEarning,
+      breakdown.sellerPayoutTotal +
+        breakdown.commissionGstAmount +
+        breakdown.riderPayoutTotal +
+        breakdown.platformTotalEarning,
     ).toBe(breakdown.grandTotal);
   });
 
@@ -229,11 +232,14 @@ describe("Structured Best Offers & Discount Accounting", () => {
 
     // Discounted price = 400 - 100 = 300; 10% commission on 300 = 30; seller payout = 300 - 30 = 270
     expect(breakdown.adminProductCommissionTotal).toBe(30);
-    expect(breakdown.sellerPayoutTotal).toBe(270);
+    expect(breakdown.sellerPayoutTotal).toBe(264.6); // net of 5.4 GST on commission
     expect(breakdown.platformTotalEarning).toBe(40); // 30 comm + 10 logistics
     expect(breakdown.grandTotal).toBe(330); // 400 + 30 delivery - 100 offer
     expect(
-      breakdown.sellerPayoutTotal + breakdown.riderPayoutTotal + breakdown.platformTotalEarning,
+      breakdown.sellerPayoutTotal +
+        breakdown.commissionGstAmount +
+        breakdown.riderPayoutTotal +
+        breakdown.platformTotalEarning,
     ).toBe(breakdown.grandTotal);
   });
 
@@ -303,7 +309,7 @@ describe("Structured Best Offers & Discount Accounting", () => {
     expect(bd.couponDiscount).toBe(15);
     expect(bd.platformFundedDiscount).toBe(35);
     expect(bd.platformTotalEarning).toBe(5);
-    expect(bd.sellerPayoutTotal).toBe(290); // 400 - 30 comm - 80 sellerFunded
+    expect(bd.sellerPayoutTotal).toBe(284.6); // 400 - 30 comm - 5.4 GST - 80 sellerFunded
     expect(bd.grandTotal).toBe(315); // 400 + 30 - 115
   });
 
@@ -350,7 +356,8 @@ describe("Structured Best Offers & Discount Accounting", () => {
       customerId: "cust-1",
     });
 
-    expect(snapshot.aggregateBreakdown.sellerPayoutTotal).toBeGreaterThanOrEqual(120);
+    const { sellerPayoutTotal, commissionGstAmount } = snapshot.aggregateBreakdown;
+    expect(sellerPayoutTotal + commissionGstAmount).toBeGreaterThanOrEqual(120);
     expect(snapshot.aggregateBreakdown.offerDiscount).toBeLessThan(100);
   });
 

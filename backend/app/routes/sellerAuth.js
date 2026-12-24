@@ -10,7 +10,7 @@ import {
     resetSellerPassword,
     logoutSeller
 } from "../controller/sellerAuthController.js";
-import { getSellerProfile, updateSellerProfile, getNearbySellers, getStoreStatus, updateStoreStatus, getShopSchedule, updateShopSchedule, getActiveZonesForSeller, getStorefrontDetails, sendBankUpdateOtp, verifyBankUpdateOtp, downloadSellerGstReportController, listMyInvoicesController, getMyInvoiceController } from "../controller/sellerController.js";
+import { getSellerProfile, updateSellerProfile, getNearbySellers, getStoreStatus, updateStoreStatus, getShopSchedule, updateShopSchedule, getActiveZonesForSeller, getStorefrontDetails, sendBankUpdateOtp, verifyBankUpdateOtp, downloadSellerGstReportController, listMyInvoicesController, getMyInvoiceController, listMyCommissionInvoicesController, getMyCommissionInvoiceController } from "../controller/sellerController.js";
 import { getSellerStats, getSellerEarnings } from "../controller/sellerStatsController.js";
 import { getSellerWalletSummaryController } from "../controller/adminFinanceController.js";
 import { verifyToken, allowRoles } from "../middleware/authMiddleware.js";
@@ -125,6 +125,19 @@ router.get(
     verifyToken,
     allowRoles("seller"),
     getMyInvoiceController
+);
+// Zoogno's commission invoices TO this seller (CR / CU series), confined the same way.
+router.get(
+    "/commission-invoices",
+    verifyToken,
+    allowRoles("seller"),
+    listMyCommissionInvoicesController
+);
+router.get(
+    "/commission-invoices/:documentId",
+    verifyToken,
+    allowRoles("seller"),
+    getMyCommissionInvoiceController
 );
 
 router.get("/zones", getActiveZonesForSeller);

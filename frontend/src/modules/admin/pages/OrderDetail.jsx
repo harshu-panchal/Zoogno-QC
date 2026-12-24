@@ -32,6 +32,10 @@ import {
 import { cn } from '@/lib/utils';
 import { useToast } from '@shared/components/ui/Toast';
 import { generateAdminInvoicePdf } from '@shared/utils/adminInvoiceGenerator';
+import BillPrintButtons from '@shared/invoice/BillPrintButtons';
+import PrinterSettingsModal from '@shared/invoice/PrinterSettingsModal';
+import { readPrinterSettings } from '@shared/invoice/printerSettings';
+import { isGstOnTop } from '@shared/utils/orderGst';
 import OrderEvidencePanel from '../components/penalty/OrderEvidencePanel';
 
 const OrderDetail = () => {
@@ -42,6 +46,8 @@ const OrderDetail = () => {
     const [order, setOrder] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
     const [isAdminInvoiceGenerating, setIsAdminInvoiceGenerating] = useState(false);
+    const [printerSettings, setPrinterSettings] = useState(() => readPrinterSettings());
+    const [isPrinterSettingsOpen, setIsPrinterSettingsOpen] = useState(false);
     const invoiceRef = useRef(null);
 
     const fetchDetail = async () => {
@@ -232,22 +238,38 @@ const OrderDetail = () => {
                         </p>
                     </div>
                 </div>
-                <div className="flex items-center gap-3">
-                    <button 
-                        onClick={handlePrintAdminInvoice}
-                        disabled={isAdminInvoiceGenerating}
-                        className="bg-[#116A29] hover:bg-[#0e5621] text-white rounded-lg font-bold uppercase shadow-md transition-all flex items-center justify-center gap-2 px-5 py-2.5 active:scale-95 text-sm"
+                <div className="flex flex-wrap items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={() => setIsPrinterSettingsOpen(true)}
+                        title="Printer settings"
+                        className="flex items-center gap-2 px-4 py-2.5 bg-white ring-1 ring-slate-200 text-slate-700 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-50 transition-all shadow-sm"
                     >
-                        <Download className="h-4 w-4 text-fuchsia-500" />
-                        {isAdminInvoiceGenerating ? "Generating..." : "Platform Invoice"}
+                        <Printer className="h-4 w-4 text-slate-500" />
+                        <span>Printer ({printerSettings.paperWidth})</span>
                     </button>
-                    <button 
-                        onClick={handlePrintInvoice}
-                        className="flex items-center gap-2 px-5 py-3 bg-white ring-1 ring-slate-200 text-slate-700 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-50 transition-all shadow-sm"
-                    >
-                        <Printer className="h-4 w-4 text-slate-400" />
-                        Print Seller Invoice
-                    </button>
+                    {isGstOnTop(order) ? (
+                        // GST bill from the issued tax documents (ZF, or seller invoice + ZS).
+                        <BillPrintButtons orderId={order.orderId || orderId} allowIssue />
+                    ) : (
+                    <div className="flex items-center gap-3">
+                        <button
+                            onClick={handlePrintAdminInvoice}
+                            disabled={isAdminInvoiceGenerating}
+                            className="bg-[#116A29] hover:bg-[#0e5621] text-white rounded-lg font-bold uppercase shadow-md transition-all flex items-center justify-center gap-2 px-5 py-2.5 active:scale-95 text-sm"
+                        >
+                            <Download className="h-4 w-4 text-fuchsia-500" />
+                            {isAdminInvoiceGenerating ? "Generating..." : "Platform Invoice"}
+                        </button>
+                        <button 
+                            onClick={handlePrintInvoice}
+                            className="flex items-center gap-2 px-5 py-3 bg-white ring-1 ring-slate-200 text-slate-700 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-50 transition-all shadow-sm"
+                        >
+                            <Printer className="h-4 w-4 text-slate-400" />
+                            Print Seller Invoice
+                        </button>
+                    </div>
+                    )}
                 </div>
 
             </div>
@@ -728,6 +750,11 @@ const OrderDetail = () => {
                     </div>
                 </div>
             </div>
+            <PrinterSettingsModal
+                open={isPrinterSettingsOpen}
+                onClose={() => setIsPrinterSettingsOpen(false)}
+                onSave={setPrinterSettings}
+            />
         </div>
     );
 };

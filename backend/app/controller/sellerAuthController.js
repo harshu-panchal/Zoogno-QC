@@ -13,6 +13,9 @@ import {
 } from "../services/sellerVerificationService.js";
 import { uploadToCloudinary } from "../services/mediaService.js";
 import { getFirebaseAdminApp } from "../config/firebaseAdmin.js";
+import { planGstUpdate } from "../utils/sellerGst.js";
+import { recordGstAudit } from "../services/sellerGstService.js";
+import { SELLER_GST_AUDIT_ACTION } from "../constants/finance.js";
 import admin from "firebase-admin";
 
 /* ===============================
@@ -36,7 +39,11 @@ const SELLER_DOCUMENT_FIELDS = {
     sellerImage: "Seller Photo",
 };
 
-const REQUIRED_SELLER_DOCUMENT_FIELDS = Object.keys(SELLER_DOCUMENT_FIELDS);
+const SELLER_DOCUMENT_UPLOAD_FIELDS = Object.keys(SELLER_DOCUMENT_FIELDS);
+// Many small sellers have no trade licence, so it is accepted but not required.
+const REQUIRED_SELLER_DOCUMENT_FIELDS = SELLER_DOCUMENT_UPLOAD_FIELDS.filter(
+    (field) => field !== "tradeLicense",
+);
 
 const parseDocumentsPayload = (documents) => {
     if (!documents) {
@@ -116,6 +123,8 @@ export const signupSeller = async (req, res) => {
             tradeLicenseNumber,
             gstin,
             gstStatus = "UNREGISTERED",
+            businessType,
+            fssaiNumber,
             documents,
             lat,
             lng,
@@ -132,7 +141,7 @@ export const signupSeller = async (req, res) => {
             for (const file of documentFiles) {
                 try {
                     const fieldName = file.fieldname;
-                    if (fieldName && REQUIRED_SELLER_DOCUMENT_FIELDS.includes(fieldName)) {
+                    if (fieldName && SELLER_DOCUMENT_UPLOAD_FIELDS.includes(fieldName)) {
                         const url = await uploadToCloudinary(file.buffer, "docs", {
                             mimeType: file.mimetype,
                         });
@@ -236,8 +245,19 @@ export const signupSeller = async (req, res) => {
         if (panNumber && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/i.test(panNumber)) {
             return handleResponse(res, 400, "Invalid PAN number format");
         }
-        if (gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/i.test(gstin)) {
-            return handleResponse(res, 400, "Invalid GSTIN format");
+        // GST details go through the same rules as admin/profile changes: a registered seller
+        // needs a valid GSTIN (format + check digit); unregistered needs none. Verification
+        // starts PENDING, so tax and invoices treat the seller as unregistered until an admin
+        // verifies the GSTIN.
+        let gstPlan;
+        try {
+            gstPlan = planGstUpdate(
+                {},
+                { gstStatus, gstin: gstin || "", businessType: businessType || undefined, fssaiNumber },
+                { actorType: "seller" },
+            );
+        } catch (gstError) {
+            return handleResponse(res, gstError.statusCode || 400, gstError.message);
         }
         if (pincode && !/^\d{6}$/.test(pincode)) {
             return handleResponse(res, 400, "Pincode must be exactly 6 digits");
@@ -283,8 +303,7 @@ export const signupSeller = async (req, res) => {
             panNumber,
             cinNumber,
             tradeLicenseNumber,
-            gstin: gstStatus === "REGISTERED" ? gstin : undefined,
-            gstStatus,
+            ...gstPlan.set,
             documents: sellerDocuments,
             applicationStatus: "pending",
             isVerified: false,
@@ -325,6 +344,19 @@ export const signupSeller = async (req, res) => {
         sellerData.sellerId = newSellerId;
 
         seller = await Seller.create(sellerData);
+
+        try {
+            await recordGstAudit({
+                sellerId: seller._id,
+                action: SELLER_GST_AUDIT_ACTION.SIGNUP,
+                before: null,
+                after: gstPlan.after,
+                actorType: "seller",
+                actorId: seller._id,
+            });
+        } catch (auditError) {
+            console.error("Failed to record seller GST audit at signup", auditError);
+        }
 
         return handleResponse(res, 201, "Seller registered successfully", {
             seller,

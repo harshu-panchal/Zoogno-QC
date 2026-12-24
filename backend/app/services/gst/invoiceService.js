@@ -24,10 +24,26 @@ import Order from "../../models/order.js";
 import Seller from "../../models/seller.js";
 import User from "../../models/customer.js";
 import { roundCurrency } from "../../utils/money.js";
+import { orderLineSale } from "../../utils/lineGst.js";
+import { isFoodLine, sellerLineIndexes } from "../../utils/productType.js";
+import { nameWithVariant } from "../../utils/itemName.js";
+import {
+  SUPPLY_KIND,
+  deliveryStateCodeOf,
+  displayStateName,
+  placeOfSupplyFor,
+} from "../../utils/placeOfSupply.js";
+import { SELLER_TAX_PROFILE_FIELDS, sellerForOrderTax } from "../../utils/sellerGst.js";
 import { escapeRegExp } from "../admin/shared/sellerAdminUtils.js";
 import logger from "../logger.js";
 import {
+  cancelZoognoDocumentsForOrder,
+  ensureZoognoDocumentIndexes,
+  issueZoognoCustomerDocument,
+} from "./zoognoInvoiceService.js";
+import {
   computeTaxBreakdown,
+  computeInclusiveTaxBreakdown,
   stateCodeFromGstin,
   stateNameFromCode,
 } from "./gstConfigService.js";
@@ -61,6 +77,7 @@ const PREFIX_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
  */
 export async function ensureInvoiceIndexes() {
   await Invoice.createIndexes();
+  await ensureZoognoDocumentIndexes();
   await Seller.collection.createIndex(
     { invoicePrefix: 1 },
     { unique: true, partialFilterExpression: { invoicePrefix: { $type: "string" } } },
@@ -191,51 +208,49 @@ function resolveSellerStateCode(seller) {
  * corrections brief, that document must show NO GST, HSN or tax breakup at all - just the
  * plain product value - so tax is never computed for it, not merely hidden at render time.
  */
-function buildLine({ item, index, unitPrice, quantity, sellerStateCode, posCode, includeTax = true }) {
-  const price = roundCurrency(unitPrice || 0);
-  const qty = quantity || 1;
-  const taxableValue = roundCurrency(price * qty);
+function buildLine({ item, index, sale, sellerStateCode, posCode, includeTax = true }) {
+  const common = {
+    productId: item?.product,
+    productName: item?.name ? nameWithVariant(item) : item?.name,
+    quantity: sale.quantity,
+    unitPrice: roundCurrency(sale.grossValue / (sale.quantity || 1)),
+    grossValue: sale.grossValue,
+    discountAmount: sale.discount,
+    lineItemIndex: index,
+  };
 
   if (!includeTax) {
     return {
-      productId: item?.product,
-      productName: item?.name,
+      ...common,
       hsnSac: "",
-      quantity: qty,
-      unitPrice: price,
-      taxableValue,
+      taxableValue: sale.netValue,
       gstRate: 0,
       cgstAmount: 0,
       sgstAmount: 0,
       igstAmount: 0,
       gstAmount: 0,
-      lineTotal: taxableValue,
-      lineItemIndex: index,
+      lineTotal: sale.netValue,
     };
   }
 
-  const gstRate = item?.gstRate || 0;
-  const tax = computeTaxBreakdown({
+  // The price already contains the GST, so the line total is what the customer was charged.
+  const tax = computeInclusiveTaxBreakdown({
     supplierStateCode: sellerStateCode,
     posCode,
-    taxableValue,
-    gstRate,
+    grossValue: sale.netValue,
+    gstRate: sale.gstRate,
     customerGstin: null,
   });
   return {
-    productId: item?.product,
-    productName: item?.name,
+    ...common,
     hsnSac: item?.hsnCode || "",
-    quantity: qty,
-    unitPrice: price,
-    taxableValue,
-    gstRate,
+    taxableValue: tax.taxableValue,
+    gstRate: sale.gstRate,
     cgstAmount: tax.cgstAmount,
     sgstAmount: tax.sgstAmount,
     igstAmount: tax.igstAmount,
     gstAmount: tax.gstAmount,
     lineTotal: tax.invoiceTotal,
-    lineItemIndex: index,
   };
 }
 
@@ -285,15 +300,52 @@ export async function issueInvoiceForOrder(
     return { invoice: null, created: false, skipped: "NO_ITEMS" };
   }
 
+  // Orders priced with GST on top also get Zoogno's own document (zoognoInvoiceService.js).
+  // Food (Section 9(5)) is invoiced by Zoogno on ZF, with the packaging and all the fees; an
+  // all-food order gets ONLY that. Goods are always the seller's own invoice below - next to the
+  // ZF on an order that has both, next to ZS (fees only) on a goods order. A ZS failure must not
+  // stop the seller's invoice.
+  const breakdown = order.paymentBreakdown || {};
+  const sellerLines = sellerLineIndexes(order);
+  if (breakdown.gstPricingMode === "ON_TOP") {
+    if (breakdown.section95?.applicable) {
+      const issued = await issueZoognoCustomerDocument(order, { trigger });
+      if (sellerLines.length === 0) {
+        return {
+          invoice: null,
+          created: false,
+          skipped: "ZOOGNO_ISSUES_UNDER_SECTION_9_5",
+          zoognoDocument: issued.document,
+          zoognoCreated: issued.created,
+        };
+      }
+    } else {
+      try {
+        await issueZoognoCustomerDocument(order, { trigger });
+      } catch (err) {
+        logger.error("Zoogno fee invoice (ZS) could not be issued", {
+          scope: "INVOICE",
+          orderId: order.orderId,
+          error: err?.message,
+        });
+      }
+    }
+  }
+
   const findExisting = () =>
     Invoice.findOne({ orderMongoId: order._id, docType: INVOICE_DOC_TYPE.INVOICE }).lean();
 
   const existing = await findExisting();
   if (existing) return { invoice: existing, created: false };
 
-  const seller = await Seller.findById(order.seller)
-    .select("name shopName gstin gstStatus stateCode invoicePrefix")
-    .lean();
+  // Verified GST position the order was priced under: an unverified registration is billed as
+  // unregistered (no GSTIN, no GST), and a later change never re-taxes this order.
+  const seller = sellerForOrderTax(
+    await Seller.findById(order.seller)
+      .select(`name shopName invoicePrefix ${SELLER_TAX_PROFILE_FIELDS}`)
+      .lean(),
+    order,
+  );
   if (!seller) return { invoice: null, created: false, skipped: "SELLER_NOT_FOUND" };
 
   const sellerPrefix = await ensureSellerInvoicePrefix(seller);
@@ -302,15 +354,16 @@ export async function issueInvoiceForOrder(
     : null;
 
   const sellerStateCode = resolveSellerStateCode(seller);
-  // Same simplification as gstTransactionService: place of supply follows the seller's state.
-  const posCode = sellerStateCode || "";
+  // Goods delivered to the customer: Place of Supply is the delivery State (IGST Act
+  // s.10(1)(a)). Orders placed before the delivery State was confirmed keep the seller's State.
+  const deliveryStateCode = deliveryStateCodeOf(order);
+  const posCode = placeOfSupplyFor(SUPPLY_KIND.GOODS, { deliveryStateCode, sellerStateCode }) || "";
   const includeTax = documentKindForSeller(seller) === TAX_DOCUMENT_KIND.TAX_INVOICE;
-  const lines = order.items.map((item, index) =>
+  const lines = sellerLines.map((index) =>
     buildLine({
-      item,
+      item: order.items[index],
       index,
-      unitPrice: item.price,
-      quantity: item.quantity,
+      sale: orderLineSale(order, index),
       sellerStateCode,
       posCode,
       includeTax,
@@ -361,8 +414,12 @@ export async function issueInvoiceForOrder(
               orderRefId: order.orderId,
               customerId: order.customer,
               customerName: customer?.name || "",
-              placeOfSupply: stateNameFromCode(posCode),
+              placeOfSupply: displayStateName(posCode) || stateNameFromCode(posCode),
               placeOfSupplyCode: posCode,
+              isInterState: Boolean(sellerStateCode && posCode && sellerStateCode !== posCode),
+              customerState: deliveryStateCode ? displayStateName(deliveryStateCode) : order.address?.state || "",
+              customerStateCode: deliveryStateCode || "",
+              customerPincode: order.address?.pincode || "",
               issuedAt,
               issueTrigger: trigger,
               ...totals,
@@ -424,6 +481,14 @@ export async function cancelInvoiceForOrder(
 ) {
   const order = await loadOrder(orderOrId);
   if (!order) return { cancelled: false, skipped: "ORDER_NOT_FOUND" };
+
+  // Zoogno's ZF / ZS document for the order is cancelled with it (number kept; no-op after
+  // delivery). Best-effort: it must not stop the seller's invoice being cancelled.
+  try {
+    await cancelZoognoDocumentsForOrder(order, { reason, cancelledBy });
+  } catch (err) {
+    logger.error("Zoogno document cancel failed", { scope: "INVOICE", orderId: order.orderId, error: err?.message });
+  }
 
   const invoice = await Invoice.findOne({
     orderMongoId: order._id,
@@ -569,15 +634,21 @@ export async function issueCreditNoteForOrder(
         );
     const item = idx >= 0 ? orderItems[idx] : null;
     if (!item) continue;
+    // Food was invoiced by Zoogno (ZF): its credit note is Zoogno's too.
+    if (isFoodLine(order.paymentBreakdown, idx)) continue;
     // Never credit more than was invoiced for the line.
     const quantity = Math.min(Number(ri.quantity) || 0, Number(item.quantity) || 0);
     if (quantity <= 0) continue;
+    const sale = orderLineSale(order, idx, quantity);
+    if (ri.price != null && Number(ri.price) !== Number(item.price)) {
+      sale.grossValue = roundCurrency(Number(ri.price) * quantity);
+      sale.netValue = roundCurrency(Math.max(0, sale.grossValue - sale.discount));
+    }
     lines.push(
       buildLine({
         item,
         index: idx,
-        unitPrice: ri.price ?? item.price,
-        quantity,
+        sale,
         sellerStateCode: original.sellerStateCode,
         posCode: original.placeOfSupplyCode || "",
         includeTax,

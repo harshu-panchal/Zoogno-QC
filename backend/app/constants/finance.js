@@ -149,6 +149,45 @@ export const SELLER_GST_STATUS = {
   COMPOSITION: "COMPOSITION",
 };
 
+// What the seller sells. Restaurants supply restaurant service, on which Zoogno pays GST under
+// Section 9(5) whatever the restaurant's own GST registration; goods sellers follow their status.
+export const SELLER_BUSINESS_TYPE = {
+  RESTAURANT: "RESTAURANT",
+  GOODS: "GOODS",
+};
+
+// What a product is, chosen on the product form. FOOD is restaurant service: on GST-on-top orders
+// Zoogno pays 5% under Section 9(5) and invoices it on ZF. GOODS ("Grocery / Other Products")
+// keeps the seller's own HSN, GST rate and invoice. One seller may sell both.
+export const PRODUCT_TYPE = {
+  FOOD: "FOOD",
+  GOODS: "GOODS",
+};
+
+// How an order's prices relate to GST (frozen on the order; see utils/gstOnTop.js).
+// INCLUSIVE: prices and fees contain the GST (every order placed before the switch).
+// ON_TOP:    restaurant food (9(5)) and Zoogno's fees have GST added to the bill.
+export const GST_PRICING_MODE = {
+  INCLUSIVE: "INCLUSIVE",
+  ON_TOP: "ON_TOP",
+};
+
+// Admin's check of the GST details a seller declared. Only a VERIFIED registration is used for
+// invoices and tax; an unverified one is treated as unregistered.
+export const GST_VERIFICATION_STATUS = {
+  PENDING: "PENDING",
+  VERIFIED: "VERIFIED",
+  REJECTED: "REJECTED",
+  NOT_APPLICABLE: "NOT_APPLICABLE", // unregistered seller: nothing to verify
+};
+
+export const SELLER_GST_AUDIT_ACTION = {
+  SIGNUP: "SIGNUP",
+  SELLER_UPDATE: "SELLER_UPDATE",
+  ADMIN_UPDATE: "ADMIN_UPDATE",
+  MIGRATION: "MIGRATION",
+};
+
 export const ECO_TAX_MECHANISM = {
   SECTION_52_TCS: "SECTION_52_TCS",   // ECO collects TCS and remits; seller raises invoice
   SECTION_9_5: "SECTION_9_5",         // ECO is deemed supplier; ECO raises invoice & pays GST
@@ -200,6 +239,33 @@ export const INVOICE_SERIES = {
   DEBIT_NOTE: "ZG_DN",
 };
 
+// --- Zoogno's own statutory documents (models/zoognoDocument.js), issued under Zoogno's GSTIN ---
+// Series approved by the client on 2026-12-07; they start with the GST-on-top cut-over.
+//   ZF  restaurant order: one combined invoice - food (Section 9(5)) + Zoogno's fees
+//   ZS  goods order: Zoogno's fees (the seller invoices the goods in its own series)
+//   CR  commission to a GST-registered seller (B2B, with the seller's GSTIN)
+//   CU  commission to an unregistered seller (B2C)
+export const ZOOGNO_SERIES = {
+  RESTAURANT_ORDER: "ZF",
+  ORDER_FEES: "ZS",
+  COMMISSION_REGISTERED: "CR",
+  COMMISSION_UNREGISTERED: "CU",
+};
+export const ALL_ZOOGNO_SERIES = Object.values(ZOOGNO_SERIES);
+// Who the document is addressed to.
+export const ZOOGNO_RECIPIENT = { CUSTOMER: "CUSTOMER", SELLER: "SELLER" };
+// What a document line is for.
+export const ZOOGNO_LINE_KIND = {
+  FOOD: "FOOD",
+  PACKAGING: "PACKAGING",
+  DELIVERY_FEE: "DELIVERY_FEE",
+  SURGE_CHARGE: "SURGE_CHARGE",
+  HANDLING_FEE: "HANDLING_FEE",
+  PLATFORM_FEE: "PLATFORM_FEE",
+  COMMISSION: "COMMISSION",
+};
+export const ALL_ZOOGNO_LINE_KINDS = Object.values(ZOOGNO_LINE_KIND);
+
 // --- Dual invoice numbering (seller tax invoices) ---
 // Every document issued on behalf of a seller carries TWO numbers:
 //   zoognoRefNo  - platform-wide unique + sequential (Zoogno's own tracking reference)
@@ -238,6 +304,9 @@ export const ALL_TAX_DOCUMENT_KINDS = Object.values(TAX_DOCUMENT_KIND);
 export const ALL_INVOICE_ISSUE_TRIGGERS = Object.values(INVOICE_ISSUE_TRIGGER);
 
 export const ALL_SELLER_GST_STATUSES = Object.values(SELLER_GST_STATUS);
+export const ALL_SELLER_BUSINESS_TYPES = Object.values(SELLER_BUSINESS_TYPE);
+export const ALL_GST_VERIFICATION_STATUSES = Object.values(GST_VERIFICATION_STATUS);
+export const ALL_SELLER_GST_AUDIT_ACTIONS = Object.values(SELLER_GST_AUDIT_ACTION);
 export const ALL_ECO_TAX_MECHANISMS = Object.values(ECO_TAX_MECHANISM);
 export const ALL_GST_SUPPLY_TYPES = Object.values(GST_SUPPLY_TYPE);
 export const ALL_GST_TXN_TYPES = Object.values(GST_TXN_TYPE);

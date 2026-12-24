@@ -26,6 +26,10 @@ export const geocodeAddressController = async (req, res) => {
       formattedAddress: result.formattedAddress,
       placeId: result.placeId,
       types: result.types,
+      city: result.city || "",
+      state: result.state || "",
+      stateCode: result.stateCode || null,
+      pincode: result.pincode || "",
     });
   } catch (e) {
     const status = e.statusCode || 500;
@@ -55,6 +59,10 @@ export const reverseGeocodeController = async (req, res) => {
       formattedAddress: result.formattedAddress,
       placeId: result.placeId,
       types: result.types,
+      city: result.city || "",
+      state: result.state || "",
+      stateCode: result.stateCode || null,
+      pincode: result.pincode || "",
     });
   } catch (e) {
     const status = e.statusCode || 500;

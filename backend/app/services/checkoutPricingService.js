@@ -1,8 +1,10 @@
+import { SELLER_TAX_PROFILE_FIELDS, taxProfileForSeller } from "../utils/sellerGst.js";
 import Seller from "../models/seller.js";
 import Category from "../models/category.js";
 import BestOfferListing from "../models/bestOfferListing.js";
 import { distanceMeters } from "../utils/geoUtils.js";
-import { HANDLING_FEE_STRATEGY } from "../constants/finance.js";
+import { GST_PRICING_MODE, HANDLING_FEE_STRATEGY } from "../constants/finance.js";
+import { finalizeBreakdownTotals } from "../utils/gstOnTop.js";
 import {
   calculateHandlingFee,
   generateOrderPaymentBreakdown,
@@ -116,6 +118,21 @@ function buildAggregateBreakdown(sellerBreakdowns = []) {
     surgeChargeCharged: sumField(sellerBreakdowns, "surgeChargeCharged"),
     surgeRuleName: sellerBreakdowns[0]?.surgeRuleName || null,
     tipTotal: sumField(sellerBreakdowns, "tipTotal"),
+    packagingCharge: sumField(sellerBreakdowns, "packagingCharge"),
+    packagingCommission: sumField(sellerBreakdowns, "packagingCommission"),
+    taxTotal: sumField(sellerBreakdowns, "taxTotal"),
+    // GST added on top, split for the bill: 5% on restaurant food, 18% on Zoogno's fees.
+    foodGstTotal: round2(
+      sellerBreakdowns.reduce((sum, row) => sum + Number(row?.section95?.gstAmount || 0), 0),
+    ),
+    foodGstRate:
+      sellerBreakdowns.find((row) => row?.section95?.applicable)?.section95?.gstRate ?? null,
+    serviceFeeGstTotal: round2(
+      sellerBreakdowns.reduce((sum, row) => sum + Number(row?.serviceFeeGst?.total || 0), 0),
+    ),
+    gstPricingMode: sellerBreakdowns.some((row) => row?.gstPricingMode === GST_PRICING_MODE.ON_TOP)
+      ? GST_PRICING_MODE.ON_TOP
+      : GST_PRICING_MODE.INCLUSIVE,
     discountTotal: sumField(sellerBreakdowns, "discountTotal"),
     offerDiscount: sumField(sellerBreakdowns, "offerDiscount"),
     couponDiscount: sumField(sellerBreakdowns, "couponDiscount"),
@@ -128,6 +145,10 @@ function buildAggregateBreakdown(sellerBreakdowns = []) {
     grandTotal: sumField(sellerBreakdowns, "grandTotal"),
     sellerPayoutTotal: sumField(sellerBreakdowns, "sellerPayoutTotal"),
     adminProductCommissionTotal: sumField(sellerBreakdowns, "adminProductCommissionTotal"),
+    commissionGstAmount: sumField(sellerBreakdowns, "commissionGstAmount"),
+    tcsRate: Math.max(0, ...sellerBreakdowns.map((row) => Number(row?.tcsRate || 0))),
+    tcsAmount: sumField(sellerBreakdowns, "tcsAmount"),
+    tcsTaxableValue: sumField(sellerBreakdowns, "tcsTaxableValue"),
     riderPayoutBase: sumField(sellerBreakdowns, "riderPayoutBase"),
     riderPayoutDistance: sumField(sellerBreakdowns, "riderPayoutDistance"),
     riderPayoutBonus: sumField(sellerBreakdowns, "riderPayoutBonus"),
@@ -193,7 +214,7 @@ function allocateCheckoutTipToSellerBreakdowns(
     breakdown.riderPayoutTotal = round2(
       Number(breakdown.riderPayoutTotal || 0) + allocatedTip,
     );
-    breakdown.grandTotal = round2(Number(breakdown.grandTotal || 0) + allocatedTip);
+    finalizeBreakdownTotals(breakdown);
   });
 }
 
@@ -264,30 +285,7 @@ function applyGlobalHandlingFeeToSellerBreakdowns(
       ? globalHandling.handlingCategoryUsed || {}
       : {};
 
-    const productSubtotal = Number(breakdown.productSubtotal || 0);
-    const deliveryFeeCharged = Number(breakdown.deliveryFeeCharged || 0);
-    const discountTotal = Number(breakdown.discountTotal || 0);
-    const surgeChargeCharged = Number(breakdown.surgeChargeCharged || 0);
-    const platformFeeCharged = Number(breakdown.platformFeeCharged || 0);
-
-    breakdown.grandTotal = round2(
-      Math.max(
-        0,
-        productSubtotal + deliveryFeeCharged + handlingFeeCharged + surgeChargeCharged + platformFeeCharged - discountTotal,
-      ),
-    );
-    // Bug fix (pre-existing, unrelated to the perf pass): these previously referenced
-    // bare `riderPayoutTotal`/`adminProductCommissionTotal` identifiers that don't exist
-    // in this function's scope, throwing a ReferenceError whenever a positive global
-    // handling fee applied to a multi-seller checkout preview.
-    breakdown.platformLogisticsMargin = round2(
-      deliveryFeeCharged + handlingFeeCharged + surgeChargeCharged + platformFeeCharged - Number(breakdown.riderPayoutTotal || 0),
-    );
-    breakdown.platformTotalEarning = round2(
-      Number(breakdown.adminProductCommissionTotal || 0) +
-        breakdown.platformLogisticsMargin -
-        Number(breakdown.platformFundedDiscount || 0),
-    );
+    finalizeBreakdownTotals(breakdown);
   }
 }
 
@@ -461,6 +459,16 @@ export async function buildCheckoutPricingSnapshot({
     let platformOfferVal = offerRes.platformFundedOfferDiscount;
     let offerSnapshotVal = offerRes.offerSnapshot;
 
+    // Effective profile: a registration counts only once an admin has verified it.
+    const sellerTaxQuery = Seller.findById(sellerId)
+      .select(`${SELLER_TAX_PROFILE_FIELDS} packagingCharge`)
+      .lean();
+    if (session) sellerTaxQuery.session(session);
+    const sellerDoc = await sellerTaxQuery;
+    const sellerTaxProfile = taxProfileForSeller(sellerDoc);
+    // Used only for restaurants on GST-on-top pricing (pricingService decides).
+    const packagingCharge = Number(sellerDoc?.packagingCharge || 0);
+
     const buildBreakdownFor = (od, sf, po) =>
       generateOrderPaymentBreakdown({
         preHydratedItems: sellerItems,
@@ -471,6 +479,8 @@ export async function buildCheckoutPricingSnapshot({
         platformFundedOfferDiscount: po,
         platformFundedCouponDiscount: sellerCouponDiscount,
         commissionBase,
+        sellerTaxProfile,
+        packagingCharge,
         offerSnapshot: od > 0 ? offerSnapshotVal : null,
         couponSnapshot:
           sellerCouponDiscount > 0 && couponMeta
@@ -484,15 +494,23 @@ export async function buildCheckoutPricingSnapshot({
 
     // Seller payout floor safety net: sellerPayoutTotal >= minSellerPayoutPct% of productSubtotal
     const minAllowedSellerPayout = round2((breakdown.productSubtotal * minSellerPayoutPct) / 100);
+    // The floor limits how far the seller's own discount can cut into their payout; statutory
+    // deductions (GST on commission, TCS) are not part of that, so they are added back.
+    const payoutBeforeTax = (bd) =>
+      round2(
+        Number(bd.sellerPayoutTotal || 0) +
+          Number(bd.commissionGstAmount || 0) +
+          Number(bd.tcsAmount || 0),
+      );
     let floorAttempts = 0;
     while (
       floorAttempts < 5 &&
       offerRes.applied &&
       sellerFundedVal > 0 &&
-      breakdown.sellerPayoutTotal < minAllowedSellerPayout
+      payoutBeforeTax(breakdown) < minAllowedSellerPayout
     ) {
       floorAttempts += 1;
-      const shortfall = round2(minAllowedSellerPayout - breakdown.sellerPayoutTotal);
+      const shortfall = round2(minAllowedSellerPayout - payoutBeforeTax(breakdown));
       const discBase = Math.max(1, Number(breakdown.productSubtotal || 0) - offerDiscountVal);
       const effectiveCommRate =
         commissionBase === "discounted"
@@ -510,14 +528,14 @@ export async function buildCheckoutPricingSnapshot({
     const surge = await computeSurgeChargeForCheckout(sellerItems, address, breakdown.productSubtotal, { session });
     breakdown.surgeChargeCharged = surge.surgeChargeCharged;
     breakdown.surgeRuleName = surge.surgeRuleName;
-    breakdown.grandTotal = round2(Math.max(0, Number(breakdown.grandTotal) + surge.surgeChargeCharged));
-    breakdown.platformLogisticsMargin = round2(Number(breakdown.platformLogisticsMargin) + surge.surgeChargeCharged);
-    breakdown.platformTotalEarning = round2(Number(breakdown.platformTotalEarning) + surge.surgeChargeCharged);
+    finalizeBreakdownTotals(breakdown);
 
     return {
       sellerId,
       distanceKm,
       items: sellerItems,
+      sellerTaxProfile,
+      packagingCharge,
       breakdown: {
         ...breakdown,
         sellerId,
@@ -545,39 +563,7 @@ export async function buildCheckoutPricingSnapshot({
       if (entry.breakdown) {
         const bd = entry.breakdown;
         bd.deliveryFeeCharged = 0;
-
-        const productSubtotal = Number(bd.productSubtotal || 0);
-        const handlingFeeCharged = Number(bd.handlingFeeCharged || 0);
-        const discountVal = Number(bd.discountTotal || 0);
-        const riderPayoutTotal = Number(bd.riderPayoutTotal || 0);
-        const adminProductCommissionTotal = Number(bd.adminProductCommissionTotal || 0);
-        const surgeChargeCharged = Number(bd.surgeChargeCharged || 0);
-        const platformFeeCharged = Number(bd.platformFeeCharged || 0);
-        const tipTotal = Number(bd.tipTotal || 0);
-        const platformFunded = Number(bd.platformFundedDiscount || 0);
-
-        bd.grandTotal = round2(
-          Math.max(
-            0,
-            productSubtotal +
-              bd.deliveryFeeCharged +
-              handlingFeeCharged +
-              surgeChargeCharged +
-              platformFeeCharged -
-              discountVal +
-              tipTotal,
-          ),
-        );
-        bd.platformLogisticsMargin = round2(
-          bd.deliveryFeeCharged +
-            handlingFeeCharged +
-            surgeChargeCharged +
-            platformFeeCharged -
-            riderPayoutTotal,
-        );
-        bd.platformTotalEarning = round2(
-          adminProductCommissionTotal + bd.platformLogisticsMargin - platformFunded,
-        );
+        finalizeBreakdownTotals(bd);
 
         bd.snapshots = bd.snapshots || {};
         if (meetsThreshold) bd.snapshots.appliedFreeDeliveryThreshold = freeDeliveryThreshold;
@@ -622,6 +608,8 @@ export async function buildCheckoutPricingSnapshot({
           platformFundedOfferDiscount: cappedPlatformOffer,
           platformFundedCouponDiscount: cappedPlatformCoupon,
           commissionBase,
+          sellerTaxProfile: entry.sellerTaxProfile,
+          packagingCharge: entry.packagingCharge,
           offerSnapshot: cappedOfferDiscount > 0 ? bd.offerSnapshot : null,
           couponSnapshot:
             cappedPlatformCoupon > 0 && bd.couponSnapshot
@@ -633,6 +621,10 @@ export async function buildCheckoutPricingSnapshot({
         bd.lineItems = recomputed.lineItems;
         bd.adminProductCommissionTotal = recomputed.adminProductCommissionTotal;
         bd.sellerPayoutTotal = recomputed.sellerPayoutTotal;
+        bd.packagingCommission = recomputed.packagingCommission;
+        bd.commissionGstAmount = recomputed.commissionGstAmount;
+        bd.tcsAmount = recomputed.tcsAmount;
+        bd.tcsTaxableValue = recomputed.tcsTaxableValue;
         bd.offerDiscount = cappedOfferDiscount;
         bd.offerSnapshot = recomputed.offerSnapshot;
       } else {
@@ -652,23 +644,8 @@ export async function buildCheckoutPricingSnapshot({
       bd.platformFundedDiscount = cappedPlatformTotal;
       bd.discountTotal = round2(Number(bd.offerDiscount || 0) + cappedPlatformCoupon);
 
-      bd.grandTotal = round2(
-        Math.max(
-          0,
-          Number(bd.productSubtotal || 0) +
-            Number(bd.deliveryFeeCharged || 0) +
-            Number(bd.handlingFeeCharged || 0) +
-            Number(bd.surgeChargeCharged || 0) +
-            Number(bd.platformFeeCharged || 0) -
-            bd.discountTotal +
-            Number(bd.tipTotal || 0),
-        ),
-      );
-      bd.platformTotalEarning = round2(
-        Number(bd.adminProductCommissionTotal || 0) +
-          Number(bd.platformLogisticsMargin || 0) -
-          cappedPlatformTotal,
-      );
+      // Recomputes the GST too: a smaller discount raises the restaurant food's taxable value.
+      finalizeBreakdownTotals(bd);
       bd.snapshots = bd.snapshots || {};
       bd.snapshots.platformMarginCapped = true;
       bd.snapshots.minPlatformMarginApplied = minPlatformMargin;

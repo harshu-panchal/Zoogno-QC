@@ -32,6 +32,7 @@ const ProductDetailPage = lazy(() => import('../pages/ProductDetailPage'));
 const ProductReviewsPage = lazy(() => import('../pages/ProductReviewsPage'));
 const CheckoutPage = lazy(() => import('../pages/CheckoutPage'));
 const PaymentStatusPage = lazy(() => import('../pages/PaymentStatusPage'));
+const WriteToFounderPage = lazy(() => import('../pages/WriteToFounderPage'));
 
 const PageLoader = () => (
     <div className="flex items-center justify-center min-h-[50vh]">
@@ -71,6 +72,7 @@ const CustomerRoutes = () => {
                                 <Route path="payment-status" element={<ProtectedRoute><PaymentStatusPage /></ProtectedRoute>} />
                                 <Route path="profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
                                 <Route path="profile/edit" element={<ProtectedRoute><EditProfilePage /></ProtectedRoute>} />
+                                <Route path="write-to-founder" element={<ProtectedRoute><WriteToFounderPage /></ProtectedRoute>} />
                             </Routes>
                         </Suspense>
                     </CartAnimationProvider>

@@ -3,24 +3,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@core/context/AuthContext';
 import { useSettings } from '@core/context/SettingsContext';
-import {
-    Phone,
-    ShieldCheck,
-    User,
-    ShoppingBag,
-    ChevronRight,
-    MapPin,
-    Zap,
-    Utensils,
-    Smartphone,
-    ShoppingBasket,
-    Heart,
-    Star,
-    ChevronLeft
-} from 'lucide-react';
+import { ChevronLeft, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { customerApi } from '../services/customerApi';
-import BgImage from '@/assets/image.webp';
+import LoginImage from '@/assets/login_page_image.png';
 // Firebase Auth (+ its otpHelpers, which also pulls in RecaptchaVerifier) is
 // loaded on demand rather than imported at module scope. CustomerAuth is the
 // one route the customer app keeps as a static import (every guest needs it
@@ -46,59 +32,17 @@ function loadFirebaseAuthModule() {
     return firebaseAuthModulePromise;
 }
 
-const CATEGORIES = [
-    {
-        title: "Grocery",
-        icon: <ShoppingBasket size={28} />,
-        color: "#ecfeff",
-        ring: "var(--primary)",
-        text: "var(--brand-500)",
-        theme: "var(--primary)",
-        shadow: "rgba(97, 218, 251, 0.3)",
-        img: "https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&q=80&w=600"
-    },
-    {
-        title: "Store",
-        icon: <Smartphone size={28} />,
-        color: "#f0f9ff",
-        ring: "var(--brand-400)",
-        text: "#0369a1",
-        theme: "var(--brand-500)",
-        shadow: "rgba(14, 165, 233, 0.3)",
-        img: "https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&fit=crop&q=80&w=600"
-    },
-    {
-        title: "Food",
-        icon: <Utensils size={28} />,
-        color: "#f0fdfa",
-        ring: "#22d3ee",
-        text: "#0e7490",
-        theme: "var(--brand-500)",
-        shadow: "rgba(14, 165, 233, 0.3)",
-        img: "https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&q=80&w=600"
-    },
-    {
-        title: "Health",
-        icon: <ShieldCheck size={28} />,
-        color: "#eff6ff",
-        ring: "#60a5fa",
-        text: "#1d4ed8",
-        theme: "#3b82f6",
-        shadow: "rgba(59, 130, 246, 0.3)",
-        img: "https://images.unsplash.com/photo-1512678080530-7760d81faba6?q=80&w=1200&auto=format&fit=crop"
-    },
-];
-
 const CustomerAuth = () => {
-    const [isLogin, setIsLogin] = useState(true);
     const [isLoading, setIsLoading] = useState(false);
     const [showOtp, setShowOtp] = useState(false);
+    // New numbers get an extra name step. isNewUser is null until the phone has been checked.
+    const [showName, setShowName] = useState(false);
+    const [isNewUser, setIsNewUser] = useState(null);
     const [timer, setTimer] = useState(0);
-    const [carouselIndex, setCarouselIndex] = useState(0);
+    const [remember, setRemember] = useState(true);
     const { login } = useAuth();
     const { settings } = useSettings();
     const appName = settings?.appName || 'App';
-    const logoUrl = settings?.logoUrl || '';
     const otpProvider = settings?.otpProvider || 'smsIndiaHub';
     const navigate = useNavigate();
 
@@ -107,15 +51,6 @@ const CustomerAuth = () => {
         otp: '',
         name: ''
     });
-
-    const activeCategory = CATEGORIES[carouselIndex];
-
-    useEffect(() => {
-        const interval = setInterval(() => {
-            setCarouselIndex((prev) => (prev + 1) % CATEGORIES.length);
-        }, 3000);
-        return () => clearInterval(interval);
-    }, []);
 
     useEffect(() => {
         let interval;
@@ -159,8 +94,17 @@ const CustomerAuth = () => {
                 firebaseAuth = await loadFirebaseAuthModule();
             }
 
-            if (isLogin) {
-                await customerApi.checkPhone({ phone: formData.phone });
+            // First submit for this number: find out whether it is registered.
+            // New numbers are asked for their name before an OTP is sent.
+            let newUser = isNewUser;
+            if (newUser === null) {
+                const res = await customerApi.checkPhone({ phone: formData.phone });
+                newUser = !res?.data?.result?.exists;
+                setIsNewUser(newUser);
+                if (newUser) {
+                    setShowName(true);
+                    return;
+                }
             }
 
             if (otpProvider === 'firebase') {
@@ -178,12 +122,14 @@ const CustomerAuth = () => {
                 );
                 window.confirmationResult = confirmationResult;
             } else {
-                if (isLogin) {
-                    await customerApi.sendLoginOtp({ phone: formData.phone });
+                if (newUser) {
+                    await customerApi.sendSignupOtp({ name: formData.name.trim(), phone: formData.phone });
                 } else {
-                    await customerApi.sendSignupOtp({ name: formData.name, phone: formData.phone });
+                    await customerApi.sendLoginOtp({ phone: formData.phone });
                 }
             }
+            setShowName(false);
+            setFormData((prev) => ({ ...prev, otp: '' }));
             setShowOtp(true);
             setTimer(30);
             toast.success('OTP sent!');
@@ -225,7 +171,7 @@ const CustomerAuth = () => {
             if (otpProvider === 'firebase') {
                 const result = await window.confirmationResult.confirm(formData.otp);
                 const firebaseToken = await result.user.getIdToken();
-                const response = await customerApi.firebaseLogin({ token: firebaseToken, name: formData.name });
+                const response = await customerApi.firebaseLogin({ token: firebaseToken, name: formData.name.trim() });
                 ({ token, customer } = response.data.result);
             } else {
                 const response = await customerApi.verifyOtp({ phone: formData.phone, otp: formData.otp });
@@ -246,337 +192,277 @@ const CustomerAuth = () => {
         }
     };
 
+
+
+    const otpLength = otpProvider === 'firebase' ? 6 : 4;
+
+    // Fill the code in automatically when the SMS arrives. Chrome's Web OTP API reads
+    // SMS that end with "@<site-domain> #<code>"; other keyboards/browsers use the
+    // autocomplete="one-time-code" attribute on the first box instead.
+    useEffect(() => {
+        if (!showOtp || !('OTPCredential' in window)) return undefined;
+        const controller = new AbortController();
+        navigator.credentials
+            .get({ otp: { transport: ['sms'] }, signal: controller.signal })
+            .then((credential) => {
+                const code = String(credential?.code || '').replace(/\D/g, '');
+                if (code) setFormData((prev) => ({ ...prev, otp: code.slice(0, otpLength) }));
+            })
+            .catch(() => { });
+        return () => controller.abort();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showOtp]);
+
+    // Autofill / paste can drop the whole code into one box: spread it across all boxes.
+    const handleOtpChange = (e, i) => {
+        const digits = e.target.value.replace(/\D/g, '');
+        if (digits.length > 1 && i === 0) {
+            setFormData({ ...formData, otp: digits.slice(0, otpLength) });
+            e.target.parentElement.children[Math.min(digits.length, otpLength) - 1]?.focus();
+            return;
+        }
+        const digit = digits.slice(-1);
+        const otpArr = Array.from({ length: otpLength }, (_, k) => formData.otp[k] || ' ');
+        otpArr[i] = digit || ' ';
+        setFormData({ ...formData, otp: otpArr.join('').replace(/\s+$/, '') });
+        if (digit && i < otpLength - 1) e.target.nextElementSibling?.focus();
+    };
+
+    const handleNameSubmit = (e) => {
+        e.preventDefault();
+        if (formData.name.trim().length < 2) {
+            toast.error('Please enter your name');
+            return;
+        }
+        handleSendOtp();
+    };
+
+    // Back to the phone screen: forget the registered/new check so a changed number is re-checked.
+    const goBackToPhone = () => {
+        setShowOtp(false);
+        setShowName(false);
+        setIsNewUser(null);
+    };
+
+
     return (
-        <div className="fixed inset-0 w-full flex items-center justify-center font-['Outfit',_sans-serif] overflow-hidden">
+        <div className="fixed inset-0 flex justify-center bg-black font-['Outfit',_sans-serif]">
+            {/* Phone-width column; centred on wider screens */}
+            <div className="flex h-full w-full max-w-[430px] flex-col bg-white">
 
-            {/* Dynamic Atmospheric Background */}
-            <div
-                className="absolute inset-0 z-0 bg-cover bg-center bg-no-repeat transition-all duration-1000"
-                style={{ backgroundImage: `url(${BgImage})` }}
-            >
-                <motion.div
-                    animate={{ backgroundColor: activeCategory.color }}
-                    transition={{ duration: 1.5 }}
-                    className="absolute inset-0 opacity-80 backdrop-blur-sm"
-                />
-            </div>
+                {/* Hero image */}
+                <div className="relative min-h-[200px] flex-1 overflow-hidden bg-black">
+                    <img
+                        src={LoginImage}
+                        alt={`${appName} - India's #1 food delivery app`}
+                        className="h-full w-full object-cover object-center"
+                    />
+                    {(showOtp || showName) && (
+                        <button
+                            type="button"
+                            onClick={goBackToPhone}
+                            aria-label="Back"
+                            className="absolute left-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow"
+                        >
+                            <ChevronLeft size={22} />
+                        </button>
+                    )}
+                </div>
 
-            {/* Animated Blurred Blobs */}
-            <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
-                <motion.div
-                    animate={{
-                        backgroundColor: activeCategory.theme,
-                        x: [0, 50, 0],
-                        y: [0, 30, 0],
-                        scale: [1, 1.2, 1]
-                    }}
-                    transition={{
-                        backgroundColor: { duration: 1.5 },
-                        x: { duration: 8, repeat: Infinity, ease: "easeInOut" },
-                        y: { duration: 10, repeat: Infinity, ease: "easeInOut" },
-                        scale: { duration: 12, repeat: Infinity, ease: "easeInOut" }
-                    }}
-                    className="absolute -top-24 -left-24 w-96 h-96 rounded-full blur-[100px] opacity-20"
-                />
-                <motion.div
-                    animate={{
-                        backgroundColor: activeCategory.theme,
-                        x: [0, -40, 0],
-                        y: [0, -60, 0],
-                        scale: [1, 1.1, 1]
-                    }}
-                    transition={{
-                        backgroundColor: { duration: 1.5 },
-                        x: { duration: 9, repeat: Infinity, ease: "easeInOut" },
-                        y: { duration: 7, repeat: Infinity, ease: "easeInOut" },
-                        scale: { duration: 15, repeat: Infinity, ease: "easeInOut" }
-                    }}
-                    className="absolute -bottom-24 -right-24 w-[500px] h-[500px] rounded-full blur-[120px] opacity-30"
-                />
-            </div>
-
-            {/* Premium Centered Card Container */}
-            <div className="w-[92%] max-w-[400px] h-auto max-h-[85vh] bg-white relative z-10 overflow-hidden rounded-[40px] shadow-[0_50px_100px_-20px_rgba(0,0,0,0.15)] border border-white/40 flex flex-col transition-colors duration-1000">
-
-                {/* Scrollable Content Container */}
-                <div className="h-full max-h-[85vh] overflow-y-auto no-scrollbar pb-8" data-lenis-prevent="true">
-
-                    {/* Header: Immersive Category Visuals */}
-                    <motion.div
-                        animate={{ backgroundColor: activeCategory.theme }}
-                        transition={{ duration: 1 }}
-                        className="relative h-[240px] min-h-[240px] w-full overflow-hidden shrink-0"
-                    >
-                        <AnimatePresence mode="wait">
+                {/* Bottom sheet */}
+                <div className="shrink-0 overflow-y-auto bg-white px-5 pb-6 pt-6" data-lenis-prevent="true">
+                    <AnimatePresence mode="wait">
+                        {showName ? (
                             <motion.div
-                                key={carouselIndex}
-                                initial={{ opacity: 0, scale: 1.1 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                exit={{ opacity: 0, scale: 1.05 }}
-                                transition={{ duration: 0.8 }}
-                                className="absolute inset-0"
+                                key="name-view"
+                                initial={{ opacity: 0, x: 20 }}
+                                animate={{ opacity: 1, x: 0 }}
                             >
-                                <img
-                                    src={activeCategory.img}
-                                    className="w-full h-full object-cover"
-                                    loading="lazy"
-                                    alt="banner"
-                                />
-                                <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/10 to-transparent opacity-60" style={{ backgroundImage: `linear-gradient(to bottom, rgba(0,0,0,0.4), rgba(0,0,0,0.1), ${activeCategory.theme})` }} />
-                            </motion.div>
-                        </AnimatePresence>
-
-
-
-                        {/* Centered App Message */}
-                        <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-8 text-white pt-10">
-                            <motion.h2
-                                key={carouselIndex}
-                                initial={{ opacity: 0, y: 10 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                className="text-2xl font-black tracking-tight leading-none mb-2"
-                            >
-                                {activeCategory.title.toUpperCase()} INSIDE
-                            </motion.h2>
-                            <p className="text-[10px] font-bold uppercase tracking-[4px] opacity-70">Everything delivered fast</p>
-                        </div>
-
-                        {/* S-Curve Divider */}
-                        <div className="absolute -bottom-1 left-0 w-full leading-[0]">
-                            <svg viewBox="0 0 1440 320" preserveAspectRatio="none" className="w-full h-24">
-                                <path
-                                    fill="#ffffff"
-                                    d="M0,224L40,213.3C80,203,160,181,240,186.7C320,192,400,224,480,240C560,256,640,256,720,234.7C800,213,880,171,960,165.3C1040,160,1120,192,1200,208C1280,224,1360,224,1400,224L1440,224L1440,320L1400,320C1360,320,1280,320,1200,320C1120,320,1040,320,960,320C880,320,800,320,720,320C640,320,560,320,480,320C400,320,320,320,240,320C160,320,80,320,40,320L0,320Z"
-                                />
-                            </svg>
-                        </div>
-                    </motion.div>
-
-                    {/* Circular Carousel Control */}
-                    <div className="relative -mt-14 flex justify-center z-20">
-                        <div className="w-28 h-28 rounded-full bg-white border-4 border-white shadow-[0_15px_40px_rgba(97,218,251,0.2)] flex items-center justify-center overflow-hidden transition-shadow duration-1000" style={{ boxShadow: `0 15px 40px ${activeCategory.shadow}` }}>
-                            <AnimatePresence mode="wait">
-                                <motion.div
-                                    key={carouselIndex}
-                                    initial={{ opacity: 0, scale: 0.5, rotate: -20 }}
-                                    animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                                    exit={{ opacity: 0, scale: 1.5, rotate: 20 }}
-                                    className="w-full h-full"
-                                    style={{ color: activeCategory.text }}
-                                >
-                                    {logoUrl ? (
-                                        <img
-                                            src={logoUrl}
-                                            alt={`${appName} logo`}
-                                            loading="lazy"
-                                            className="w-full h-full object-cover"
+                                <p className="text-center text-[17px] font-medium text-slate-600">
+                                    Looks like you're new here
+                                </p>
+                                <p className="mb-5 mt-1 text-center text-[17px] text-gray-800">+91 {formData.phone}</p>
+                                <form onSubmit={handleNameSubmit}>
+                                    <div className="flex h-[60px] items-center rounded-xl border border-gray-200 bg-white px-4 shadow-sm focus-within:border-[var(--primary)]">
+                                        <input
+                                            required
+                                            autoFocus
+                                            type="text"
+                                            name="name"
+                                            autoComplete="name"
+                                            maxLength={80}
+                                            value={formData.name}
+                                            placeholder="Enter your full name"
+                                            className="min-w-0 flex-1 bg-transparent text-[17px] text-gray-800 outline-none placeholder:text-gray-400"
+                                            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                                         />
-                                    ) : (
-                                        <div className="w-full h-full flex items-center justify-center" style={{ backgroundColor: activeCategory.color }}>
-                                            {activeCategory.icon}
+                                    </div>
+                                    <button
+                                        type="submit"
+                                        disabled={isLoading}
+                                        className="mt-5 h-[60px] w-full rounded-xl bg-[var(--primary)] text-[20px] font-medium text-white transition active:scale-[0.98] disabled:opacity-70"
+                                    >
+                                        {isLoading ? 'Sending OTP...' : 'Continue'}
+                                    </button>
+                                    <div id="recaptcha-container" className="mt-1 flex justify-center empty:mt-0"></div>
+                                </form>
+                            </motion.div>
+                        ) : !showOtp ? (
+                            <motion.div
+                                key="main-form"
+                                initial={{ opacity: 0, y: 12 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, x: -20 }}
+                            >
+                                <p className="mb-5 text-center text-[17px] font-medium text-slate-600">
+                                    Log in or sign up
+                                </p>
+
+                                <form onSubmit={handleSendOtp}>
+                                    <div className="flex gap-3">
+                                        {/* Country (India only) */}
+                                        <div
+                                            className="flex h-[60px] w-[84px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white shadow-sm"
+                                            aria-label="Country: India"
+                                        >
+                                            <svg width="28" height="20" viewBox="0 0 28 20" className="rounded-[2px]">
+                                                <rect width="28" height="7" y="0" fill="#FF9933" />
+                                                <rect width="28" height="6.5" y="6.5" fill="#FFFFFF" />
+                                                <rect width="28" height="7" y="13" fill="#138808" />
+                                                <circle cx="14" cy="10" r="2.6" fill="none" stroke="#000080" strokeWidth="0.7" />
+                                            </svg>
+                                            <svg width="12" height="12" viewBox="0 0 12 12" fill="#9ca3af">
+                                                <path d="M1 3.5h10L6 9z" />
+                                            </svg>
                                         </div>
-                                    )}
-                                </motion.div>
-                            </AnimatePresence>
-                        </div>
-                    </div>
 
-
-                    {/* Authentication Form Block */}
-                    <div className="px-6 pt-6 pb-4">
-                        <AnimatePresence mode="wait">
-                            {!showOtp ? (
-                                <motion.div
-                                    key="main-form"
-                                    initial={{ opacity: 0, y: 20 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    exit={{ opacity: 0, x: -20 }}
-                                    className="space-y-5"
-                                >
-                                    {/* App Style Tab Switcher */}
-                                    <div className="flex bg-gray-50 rounded-2xl p-1.5 border border-gray-100">
-                                        <button
-                                            onClick={() => setIsLogin(true)}
-                                            className={`flex-1 py-3 text-xs font-black uppercase tracking-widest rounded-xl transition-all ${isLogin ? 'bg-white shadow-sm' : 'text-gray-400'}`}
-                                            style={{ color: isLogin ? activeCategory.theme : undefined }}
+                                        {/* Phone number */}
+                                        <div
+                                            className="flex h-[60px] min-w-0 flex-1 items-center rounded-xl border border-gray-200 bg-white px-4 shadow-sm focus-within:border-[var(--primary)]"
                                         >
-                                            Login
-                                        </button>
-                                        <button
-                                            onClick={() => setIsLogin(false)}
-                                            className={`flex-1 py-3 text-xs font-black uppercase tracking-widest rounded-xl transition-all ${!isLogin ? 'bg-white shadow-sm' : 'text-gray-400'}`}
-                                            style={{ color: !isLogin ? activeCategory.theme : undefined }}
-                                        >
-                                            Sign Up
-                                        </button>
-                                    </div>
-
-                                    <div className="space-y-2 text-center">
-                                        <h3 className="text-xl font-black text-gray-900 tracking-tight">
-                                            {isLogin ? 'Welcome Back!' : 'Create Account'}
-                                        </h3>
-                                        <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest leading-none">
-                                            OTP will be sent for verification
-                                        </p>
-                                    </div>
-
-                                    <form onSubmit={handleSendOtp} className="space-y-4">
-                                        {!isLogin && (
-                                            <div className="relative group">
-                                                <div className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-300 transition-colors" style={{ color: 'inherit' }}>
-                                                    <User size={18} className="group-focus-within:text-[var(--theme-color)]" style={{ color: 'inherit' }} />
-                                                </div>
-                                                <input
-                                                    required
-                                                    name="name"
-                                                    placeholder="Full Name"
-                                                    className="w-full bg-gray-50 border border-gray-100 rounded-2xl pl-12 pr-4 py-4 text-sm font-bold text-gray-800 outline-none focus:bg-white transition-all"
-                                                    style={{ '--theme-color': activeCategory.theme }}
-                                                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                                                    onFocus={(e) => e.target.style.borderColor = activeCategory.theme}
-                                                    onBlur={(e) => e.target.style.borderColor = '#F3F4F6'}
-                                                />
-                                            </div>
-                                        )}
-                                        <div className="relative group">
-                                            <div className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-300 transition-colors">
-                                                <Phone size={18} />
-                                            </div>
-                                            <div className="absolute left-11 top-1/2 -translate-y-1/2 font-black text-sm text-gray-400 border-r border-gray-200 pr-2">
-                                                +91
-                                            </div>
+                                            <span className="mr-2 text-[17px] text-gray-800">+91</span>
                                             <input
                                                 required
+                                                type="tel"
+                                                inputMode="numeric"
+                                                autoComplete="tel-national"
                                                 name="phone"
                                                 maxLength={10}
-                                                placeholder="Mobile Number"
-                                                className="w-full bg-gray-50 border border-gray-100 rounded-2xl pl-20 pr-4 py-4 text-sm font-bold text-gray-800 outline-none focus:bg-white transition-all"
-                                                onChange={(e) => setFormData({ ...formData, phone: e.target.value.replace(/\D/g, '') })}
-                                                onFocus={(e) => e.target.style.borderColor = activeCategory.theme}
-                                                onBlur={(e) => e.target.style.borderColor = '#F3F4F6'}
+                                                value={formData.phone}
+                                                placeholder="Enter Phone Number"
+                                                className="min-w-0 flex-1 bg-transparent text-[17px] text-gray-800 outline-none placeholder:text-gray-400"
+                                                onChange={(e) => {
+                                                    setIsNewUser(null);
+                                                    setFormData({ ...formData, phone: e.target.value.replace(/\D/g, '') });
+                                                }}
                                             />
                                         </div>
-
-                                        <button
-                                            type="submit"
-                                            disabled={isLoading}
-                                            className="w-full text-white py-5 rounded-[24px] text-xs font-black tracking-[4px] flex items-center justify-center gap-3 active:scale-95 transition-all uppercase"
-                                            style={{ backgroundColor: activeCategory.theme, boxShadow: `0 20px 40px ${activeCategory.shadow}` }}
-                                        >
-                                            {isLoading ? 'Verifying...' : 'Continue'}
-                                            <ChevronRight size={18} />
-                                        </button>
-                                        <div id="recaptcha-container" className="flex justify-center mt-1 empty:mt-0"></div>
-                                    </form>
-
-                                    {/* Legal Agreement Footer */}
-                                    <div className="pt-2 flex flex-col items-center gap-1">
-                                        <p className="text-[9px] text-gray-400 font-bold uppercase tracking-widest text-center">
-                                            By continuing, you agree to our
-                                        </p>
-                                        <div className="flex items-center gap-1.5 underline decoration-gray-200 underline-offset-4">
-                                            <button
-                                                onClick={() => navigate('/terms')}
-                                                className="text-[10px] font-black uppercase tracking-widest hover:text-gray-900 transition-colors"
-                                                style={{ color: activeCategory.theme }}
-                                            >
-                                                Terms & Condition
-                                            </button>
-                                            <span className="text-[8px] text-gray-300">•</span>
-                                            <button
-                                                onClick={() => navigate('/privacy-policy')}
-                                                className="text-[10px] font-black uppercase tracking-widest hover:text-gray-900 transition-colors"
-                                                style={{ color: activeCategory.theme }}
-                                            >
-                                                Privacy Policy
-                                            </button>
-                                        </div>
-                                    </div>
-                                </motion.div>
-                            ) : (
-                                <motion.div
-                                    key="otp-view"
-                                    initial={{ opacity: 0, x: 20 }}
-                                    animate={{ opacity: 1, x: 0 }}
-                                    className="space-y-10"
-                                >
-                                    <div className="flex items-center gap-4">
-                                        <button
-                                            onClick={() => setShowOtp(false)}
-                                            className="w-10 h-10 bg-gray-50 border border-gray-100 rounded-full flex items-center justify-center text-gray-400"
-                                        >
-                                            <ChevronLeft size={20} />
-                                        </button>
-                                        <div>
-                                            <h3 className="text-xl font-black text-gray-900 tracking-tight">Verify Device</h3>
-                                            <p className="text-[10px] font-black tracking-widest text-gray-400 uppercase">+91 {formData.phone}</p>
-                                        </div>
                                     </div>
 
-                                    <form onSubmit={handleVerifyOtp} className="space-y-10">
-                                        <div className="flex justify-center gap-2 sm:gap-3 w-full">
-                                            {[...Array(otpProvider === 'firebase' ? 6 : 4)].map((_, i) => (
-                                                <input
-                                                    key={i}
-                                                    type="tel"
-                                                    maxLength={1}
-                                                    className="w-11 sm:w-12 h-12 sm:h-14 bg-gray-50 border border-gray-200 rounded-xl sm:rounded-2xl text-center text-xl font-black outline-none shadow-sm focus:bg-white focus:shadow-md focus:-translate-y-0.5 transition-all"
-                                                    style={{ color: activeCategory.theme }}
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === 'Backspace' && !e.target.value && i > 0) {
-                                                            e.target.previousElementSibling.focus();
-                                                        }
-                                                    }}
-                                                    onChange={(e) => {
-                                                        const val = e.target.value;
-                                                        if (val && i < (otpProvider === 'firebase' ? 5 : 3)) (e.target.nextElementSibling).focus();
-                                                        const otpArr = formData.otp.split('');
-                                                        otpArr[i] = val;
-                                                        setFormData({ ...formData, otp: otpArr.join('') });
-                                                    }}
-                                                    onFocus={(e) => e.target.style.borderColor = activeCategory.theme}
-                                                    onBlur={(e) => e.target.style.borderColor = ''}
-                                                />
-                                            ))}
-                                        </div>
+                                    {/* Remember login */}
+                                    <label className="mt-5 flex cursor-pointer select-none items-center gap-3">
+                                        <input
+                                            type="checkbox"
+                                            className="sr-only"
+                                            checked={remember}
+                                            onChange={(e) => setRemember(e.target.checked)}
+                                        />
+                                        <span
+                                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-2 transition-colors ${remember ? 'border-[var(--primary)] bg-[var(--primary)]' : 'border-gray-300 bg-white'}`}
+                                        >
+                                            {remember && <Check size={18} strokeWidth={3} className="text-white" />}
+                                        </span>
+                                        <span className="text-[16px] text-gray-700">Remember my login for faster sign-in</span>
+                                    </label>
 
-                                        <div className="space-y-4">
-                                            <button
-                                                type="submit"
-                                                disabled={isLoading}
-                                                className="w-full bg-gray-900 text-white py-5 rounded-[24px] text-xs font-black tracking-[4px] shadow-2xl flex items-center justify-center gap-3 uppercase active:scale-95 transition-all"
-                                            >
-                                                {isLoading ? 'Authenticating...' : `Enter ${appName}`}
-                                            </button>
-                                            <div className="flex justify-center">
-                                                <button
-                                                    type="button"
-                                                    disabled={timer > 0}
-                                                    onClick={handleSendOtp}
-                                                    className={`text-[10px] font-black uppercase tracking-widest ${timer > 0 ? 'text-gray-300' : 'underline'}`}
-                                                    style={{ color: timer > 0 ? undefined : activeCategory.theme }}
-                                                >
-                                                    {timer > 0 ? `Resend Code in ${timer}s` : 'Resend Now'}
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </form>
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
-                    </div>
+                                    <button
+                                        type="submit"
+                                        disabled={isLoading}
+                                        className="mt-5 h-[60px] w-full rounded-xl bg-[var(--primary)] text-[20px] font-medium text-white transition active:scale-[0.98] disabled:opacity-70"
+                                    >
+                                        {isLoading ? 'Sending OTP...' : 'Continue'}
+                                    </button>
+                                    <div id="recaptcha-container" className="mt-1 flex justify-center empty:mt-0"></div>
+                                </form>
 
+                                {/* Legal */}
+                                <div className="mt-8 text-center text-[15px] text-slate-600">
+                                    <p>By continuing, you agree to our</p>
+                                    <div className="mt-1 flex items-center justify-center gap-4">
+                                        <button
+                                            type="button"
+                                            onClick={() => navigate('/terms')}
+                                            className="border-b border-dotted border-slate-500"
+                                        >
+                                            Terms of Service
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => navigate('/privacy')}
+                                            className="border-b border-dotted border-slate-500"
+                                        >
+                                            Privacy Policy
+                                        </button>
+                                    </div>
+                                </div>
+                            </motion.div>
+                        ) : (
+                            <motion.div
+                                key="otp-view"
+                                initial={{ opacity: 0, x: 20 }}
+                                animate={{ opacity: 1, x: 0 }}
+                            >
+                                <p className="text-center text-[17px] font-medium text-slate-600">
+                                    Enter the code sent to
+                                </p>
+                                <p className="mb-5 mt-1 text-center text-[17px] text-gray-800">+91 {formData.phone}</p>
+
+                                <form onSubmit={handleVerifyOtp}>
+                                    <div className="flex w-full justify-center gap-3">
+                                        {[...Array(otpLength)].map((_, i) => (
+                                            <input
+                                                key={i}
+                                                type="tel"
+                                                inputMode="numeric"
+                                                autoComplete={i === 0 ? 'one-time-code' : 'off'}
+                                                maxLength={i === 0 ? otpLength : 1}
+                                                value={(formData.otp[i] || '').trim()}
+                                                className="h-[60px] w-[52px] rounded-xl border border-gray-200 bg-white text-center text-[22px] text-gray-800 shadow-sm outline-none focus:border-[var(--primary)]"
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Backspace' && !e.target.value && i > 0) {
+                                                        e.target.previousElementSibling.focus();
+                                                    }
+                                                }}
+                                                onChange={(e) => handleOtpChange(e, i)}
+                                            />
+                                        ))}
+                                    </div>
+
+                                    <button
+                                        type="submit"
+                                        disabled={isLoading}
+                                        className="mt-6 h-[60px] w-full rounded-xl bg-[var(--primary)] text-[20px] font-medium text-white transition active:scale-[0.98] disabled:opacity-70"
+                                    >
+                                        {isLoading ? 'Verifying...' : 'Continue'}
+                                    </button>
+                                    <div className="mt-4 flex justify-center">
+                                        <button
+                                            type="button"
+                                            disabled={timer > 0}
+                                            onClick={handleSendOtp}
+                                            className={`text-[15px] ${timer > 0 ? 'text-gray-400' : 'border-b border-dotted border-slate-500 text-slate-600'}`}
+                                        >
+                                            {timer > 0 ? `Resend code in ${timer}s` : 'Resend code'}
+                                        </button>
+                                    </div>
+                                </form>
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
                 </div>
-            </div>
-
-            {/* Desktop Message */}
-            <div className="hidden md:block absolute bottom-10 right-10 text-white/20 text-xs font-bold uppercase tracking-[4px]">
-                Adaptive Theme Simulator
             </div>
         </div>
     );
 };
 
 export default CustomerAuth;
-
-

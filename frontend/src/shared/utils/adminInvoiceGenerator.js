@@ -1,68 +1,11 @@
 import { jsPDF } from "jspdf";
+import { splitInclusive, getServiceGstRate, getPlatformFundedDiscount, feeWithGst } from "./orderGst";
 import { format } from "date-fns";
+import { amountInWords } from "../invoice/amountInWords";
 import QRCode from 'qrcode';
 
-/**
- * Helper to convert number to words
- */
-function numberToWords(amount) {
-  const units = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
-  const teens = ["Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
-  const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
-  const scales = ["", "Thousand", "Million", "Billion"];
-
-  if (amount === 0) return "Zero Rupees Only";
-
-  let rupeePart = Math.floor(amount);
-  const paisePart = Math.round((amount - rupeePart) * 100);
-
-  function convertGroup(n) {
-    let str = "";
-    if (n > 99) {
-      str += units[Math.floor(n / 100)] + " Hundred ";
-      n %= 100;
-    }
-    if (n > 9 && n < 20) {
-      str += teens[n - 10] + " ";
-    } else {
-      if (n >= 20) {
-        str += tens[Math.floor(n / 10)] + " ";
-        n %= 10;
-      }
-      if (n > 0) {
-        str += units[n] + " ";
-      }
-    }
-    return str.trim();
-  }
-
-  if (rupeePart === 0) {
-    return paisePart > 0 ? `${paisePart} Paise Only` : "Zero Rupees Only";
-  }
-
-  let words = "";
-  let scaleIdx = 0;
-
-  while (rupeePart > 0) {
-    const group = rupeePart % 1000;
-    if (group !== 0) {
-      const groupWords = convertGroup(group);
-      words = groupWords + " " + scales[scaleIdx] + " " + words;
-    }
-    rupeePart = Math.floor(rupeePart / 1000);
-    scaleIdx++;
-  }
-
-  words = words.trim() + " Rupees And ";
-
-  if (paisePart > 0) {
-    words += convertGroup(paisePart) + " Paise Only";
-  } else {
-    words += "Zero Paisa Only";
-  }
-
-  return words;
-}
+// Indian numbering (lakh, crore); paise only when there are some.
+const numberToWords = (amount) => amountInWords(amount);
 
 const chunkString = (str, length) => {
   if (!str) return "";
@@ -293,15 +236,17 @@ export const generateAdminInvoicePdf = async (order, settings = {}, returnDocOnl
 
   // Extract fees
   const deliveryFee = Number(order?.pricing?.deliveryFee || order?.paymentBreakdown?.deliveryFeeCharged || 0);
-  const handlingFee = Number(order?.paymentBreakdown?.handlingFeeCharged || 0);
-  const platformFee = Number(order?.pricing?.platformFee || order?.paymentBreakdown?.adminProductCommissionTotal || 0);
+  const handlingFee = Number(order?.pricing?.handlingFee || order?.paymentBreakdown?.handlingFeeCharged || 0);
+  const platformFee = Number(order?.pricing?.platformFee || order?.paymentBreakdown?.platformFeeCharged || 0);
   const surgeCharge = Number(order?.pricing?.surgeCharge || order?.paymentBreakdown?.surgeChargeCharged || 0);
 
   const adminCharges = [];
-  if (deliveryFee > 0) adminCharges.push({ desc: "Delivery charge", amount: deliveryFee, hsn: settings?.hsnCodes?.delivery || "996813" });
-  if (handlingFee > 0) adminCharges.push({ desc: "Handling charge", amount: handlingFee, hsn: settings?.hsnCodes?.handling || "996711" });
-  if (platformFee > 0) adminCharges.push({ desc: "Platform Fee", amount: platformFee, hsn: "996711" });
-  if (surgeCharge > 0) adminCharges.push({ desc: "Surge Charge", amount: surgeCharge, hsn: settings?.hsnCodes?.surge || "999999" });
+  // On GST-on-top orders each amount includes the GST added to the fee, so the split below
+  // shows the fee as the taxable value and the added GST.
+  if (deliveryFee > 0) adminCharges.push({ desc: "Delivery charge", rate: getServiceGstRate(order, "deliveryFee"), amount: feeWithGst(order, "deliveryFee", deliveryFee), hsn: settings?.hsnCodes?.delivery || "996813" });
+  if (handlingFee > 0) adminCharges.push({ desc: "Handling charge", rate: getServiceGstRate(order, "handlingFee"), amount: feeWithGst(order, "handlingFee", handlingFee), hsn: settings?.hsnCodes?.handling || "996711" });
+  if (platformFee > 0) adminCharges.push({ desc: "Platform Fee", rate: getServiceGstRate(order, "platformFee"), amount: feeWithGst(order, "platformFee", platformFee), hsn: "996711" });
+  if (surgeCharge > 0) adminCharges.push({ desc: "Surge Charge", rate: getServiceGstRate(order, "surgeCharge"), amount: feeWithGst(order, "surgeCharge", surgeCharge), hsn: settings?.hsnCodes?.surge || "999999" });
 
   let totalQty = 0;
   let totalAmount = 0;
@@ -317,10 +262,8 @@ export const generateAdminInvoicePdf = async (order, settings = {}, returnDocOnl
   adminCharges.forEach((charge, index) => {
     const qty = 1;
     const mrp = charge.amount;
-    const taxRate = 0.18; // 18% standard GST for services
-    const taxableValue = mrp / (1 + taxRate);
-    const cgstInr = (taxableValue * 0.09);
-    const sgstInr = (taxableValue * 0.09);
+    const { taxable: taxableValue, cgst: cgstInr, sgst: sgstInr, rate } = splitInclusive(mrp, charge.rate);
+    const halfRate = String(rate / 2);
 
     totalQty += qty;
     totalAmount += mrp;
@@ -337,9 +280,9 @@ export const generateAdminInvoicePdf = async (order, settings = {}, returnDocOnl
     doc.text("0", cols[4].x + 1, tableRowsY + 4);
     doc.text(`${qty}`, cols[5].x + 1, tableRowsY + 4);
     doc.text(taxableValue.toFixed(2), cols[6].x + 1, tableRowsY + 4);
-    doc.text("9", cols[7].x + 1, tableRowsY + 4);
+    doc.text(halfRate, cols[7].x + 1, tableRowsY + 4);
     doc.text(cgstInr.toFixed(2), cols[8].x + 1, tableRowsY + 4);
-    doc.text("9", cols[9].x + 1, tableRowsY + 4);
+    doc.text(halfRate, cols[9].x + 1, tableRowsY + 4);
     doc.text(sgstInr.toFixed(2), cols[10].x + 1, tableRowsY + 4);
     doc.text(mrp.toFixed(2), cols[11].x + 1, tableRowsY + 4);
 
@@ -383,6 +326,27 @@ export const generateAdminInvoicePdf = async (order, settings = {}, returnDocOnl
     doc.line(marginX, tableRowsY, pageWidth - marginX, tableRowsY);
   }
 
+  // Rider tip: collected for the delivery partner, no GST.
+  const tip = Number(order?.pricing?.tip || order?.paymentBreakdown?.tipTotal || 0);
+  if (tip > 0) {
+    const rowH = 6;
+    totalQty += 1;
+    totalAmount += tip;
+    totalTaxable += tip;
+    doc.text("-", cols[1].x + 1, tableRowsY + 4);
+    doc.text("Rider Tip (no GST)", cols[2].x + 1, tableRowsY + 4);
+    doc.text(tip.toFixed(2), cols[3].x + 1, tableRowsY + 4);
+    doc.text("1", cols[5].x + 1, tableRowsY + 4);
+    doc.text(tip.toFixed(2), cols[6].x + 1, tableRowsY + 4);
+    doc.text(tip.toFixed(2), cols[11].x + 1, tableRowsY + 4);
+    cols.forEach(col => {
+      doc.line(col.x, tableRowsY, col.x, tableRowsY + rowH);
+    });
+    doc.line(pageWidth - marginX, tableRowsY, pageWidth - marginX, tableRowsY + rowH);
+    tableRowsY += rowH;
+    doc.line(marginX, tableRowsY, pageWidth - marginX, tableRowsY);
+  }
+
   // Total Row
   const totalRowH = 6;
   doc.setFont("helvetica", "bold");
@@ -416,6 +380,17 @@ export const generateAdminInvoicePdf = async (order, settings = {}, returnDocOnl
   doc.rect(marginX, startY, contentWidth, tableRowsY - startY + wordsH);
 
   currentY = tableRowsY + wordsH + 5;
+
+  const zoognoDiscount = getPlatformFundedDiscount(order);
+  if (zoognoDiscount > 0) {
+    doc.setFontSize(7);
+    doc.text(
+      `Discount paid by Zoogno on this order: Rs. ${zoognoDiscount.toFixed(2)} (already reduced from the amount you paid).`,
+      marginX + 2,
+      currentY - 1,
+    );
+    currentY += 3;
+  }
 
   // ----------------------------------------------------
   // SECTION 5: Footer / Platform Info

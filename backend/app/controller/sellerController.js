@@ -13,6 +13,9 @@ import { calculateDynamicDeliveryTime } from "./productController.js";
 import { handleResponse } from "../utils/helper.js";
 import mongoose from "mongoose";
 import { invalidateSellerName } from "../services/entityNameCache.js";
+import { normalizeFssai, normalizeGstin, planGstUpdate } from "../utils/sellerGst.js";
+import { applyGstPlanToDocument, recordGstAudit } from "../services/sellerGstService.js";
+import { SELLER_GST_AUDIT_ACTION } from "../constants/finance.js";
 import { getIO } from "../socket/socketManager.js";
 import { invalidate, buildKey } from "../services/cacheService.js";
 import {
@@ -23,11 +26,19 @@ import {
 } from "../services/sellerVerificationService.js";
 import {
   generateSellerSalesGstCsv,
+  generateGstRateSummaryCsv,
+  generateSellerTcsCsv,
   generateSellerCommissionCsv,
   generateSettlementReportCsv,
   generateDocumentsIssuedCsv,
 } from "../services/gst/gstReportService.js";
 import { listInvoices, getInvoiceById } from "../services/gst/invoiceService.js";
+import {
+  COMMISSION_SERIES,
+  getZoognoDocumentById,
+  listZoognoDocuments,
+} from "../services/gst/zoognoInvoiceService.js";
+import { generateZoognoReportCsv } from "../services/gst/zoognoReportService.js";
 import getPagination from "../utils/pagination.js";
 import {
   getNearbySellerIdsForCustomer,
@@ -340,7 +351,39 @@ export const updateSellerProfile = async (req, res) => {
     if (panNumber !== undefined) seller.panNumber = panNumber;
     if (cinNumber !== undefined) seller.cinNumber = cinNumber;
     if (tradeLicenseNumber !== undefined) seller.tradeLicenseNumber = tradeLicenseNumber;
-    if (gstin !== undefined) seller.gstin = gstin;
+    // GST details: only a real change is processed (the profile form echoes the stored GSTIN on
+    // every save, and an old, invalid GSTIN must not block unrelated edits). A changed GSTIN is
+    // validated and goes back to PENDING verification, so invoices treat the seller as
+    // unregistered until an admin verifies it again.
+    const gstChanges = {};
+    if (gstin !== undefined && normalizeGstin(gstin) !== normalizeGstin(seller.gstin)) {
+      gstChanges.gstin = gstin;
+    }
+    if (
+      req.body.fssaiNumber !== undefined &&
+      normalizeFssai(req.body.fssaiNumber) !== normalizeFssai(seller.fssaiNumber)
+    ) {
+      gstChanges.fssaiNumber = req.body.fssaiNumber;
+    }
+    // Restaurants set their own packaging charge; it changes the 5% GST base, so it is audited.
+    if (
+      req.body.packagingCharge !== undefined &&
+      Number(req.body.packagingCharge || 0) !== Number(seller.packagingCharge || 0)
+    ) {
+      gstChanges.packagingCharge = req.body.packagingCharge;
+    }
+    let gstPlan = null;
+    if (Object.keys(gstChanges).length > 0) {
+      try {
+        gstPlan = planGstUpdate(seller.toObject(), gstChanges, {
+          actorType: "seller",
+          actorId: seller._id,
+        });
+      } catch (gstError) {
+        return handleResponse(res, gstError.statusCode || 400, gstError.message);
+      }
+      applyGstPlanToDocument(seller, gstPlan);
+    }
     if (description !== undefined) seller.description = description;
     if (category !== undefined) seller.category = category;
     if (req.body.storefrontImage !== undefined) seller.storefrontImage = req.body.storefrontImage;
@@ -417,6 +460,21 @@ export const updateSellerProfile = async (req, res) => {
     }
 
     const updatedSeller = await seller.save();
+
+    if (gstPlan?.changed) {
+      try {
+        await recordGstAudit({
+          sellerId: seller._id,
+          action: SELLER_GST_AUDIT_ACTION.SELLER_UPDATE,
+          before: gstPlan.before,
+          after: gstPlan.after,
+          actorType: "seller",
+          actorId: seller._id,
+        });
+      } catch (auditError) {
+        console.error("Failed to record seller GST audit", auditError);
+      }
+    }
     await updatedSeller.populate("zone", "name");
 
     // Invalidate cached seller name in case shopName changed
@@ -479,9 +537,13 @@ export const verifyBankUpdateOtp = async (req, res) => {
 // platform-wide reconciliation working) stay admin-only.
 const SELLER_GST_REPORT_GENERATORS = {
   seller_sales: { fn: generateSellerSalesGstCsv, name: "My_Sales_GST" },
+  seller_tcs: { fn: generateSellerTcsCsv, name: "My_TCS" },
+  gst_rate_summary: { fn: generateGstRateSummaryCsv, name: "My_GST_Rate_Summary" },
   documents_issued: { fn: generateDocumentsIssuedCsv, name: "My_Documents_Issued" },
   commission: { fn: generateSellerCommissionCsv, name: "Commission_Invoice_GST" },
   settlement: { fn: generateSettlementReportCsv, name: "Settlement_Report" },
+  // Zoogno's CR / CU commission invoices to this seller (scoped to the token's seller below).
+  zoogno_commission: { fn: (p) => generateZoognoReportCsv("zoogno_commission", p), name: "My_Commission_Invoices" },
 };
 
 export const downloadSellerGstReportController = async (req, res) => {
@@ -501,6 +563,8 @@ export const downloadSellerGstReportController = async (req, res) => {
       startDate,
       endDate,
       sellerId: req.user.id,
+      // Zoogno's own fees and commission rows carry the seller id too; a seller sees only sales.
+      productSalesOnly: true,
     };
 
     const csv = await generator.fn(params);
@@ -540,6 +604,47 @@ export const getMyInvoiceController = async (req, res) => {
     const invoice = await getInvoiceById(req.params.invoiceId, { sellerId: req.user.id });
     if (!invoice) return handleResponse(res, 404, "Invoice not found");
     return handleResponse(res, 200, "Invoice fetched", invoice);
+  } catch (error) {
+    return handleResponse(res, error.statusCode || 500, error.message);
+  }
+};
+
+/* ===============================
+   COMMISSION INVOICES (SELLER) - Zoogno's CR / CU invoices to this seller
+================================ */
+// Same confinement as above: sellerId from the token, and only the commission series, whatever
+// `series` the client asks for (a seller never sees Zoogno's customer documents).
+export const listMyCommissionInvoicesController = async (req, res) => {
+  try {
+    const { search, docType, status, financialYear, startDate, endDate } = req.query || {};
+    const requested = String(req.query?.series || "")
+      .split(",")
+      .filter((s) => COMMISSION_SERIES.includes(s));
+    const pagination = getPagination(req, { defaultLimit: 25, maxLimit: 100 });
+    const result = await listZoognoDocuments(
+      {
+        sellerId: req.user.id,
+        series: (requested.length ? requested : COMMISSION_SERIES).join(","),
+        search,
+        docType,
+        status,
+        financialYear,
+        startDate,
+        endDate,
+      },
+      pagination,
+    );
+    return handleResponse(res, 200, "Commission invoices fetched", result);
+  } catch (error) {
+    return handleResponse(res, error.statusCode || 500, error.message);
+  }
+};
+
+export const getMyCommissionInvoiceController = async (req, res) => {
+  try {
+    const document = await getZoognoDocumentById(req.params.documentId, { sellerId: req.user.id });
+    if (!document) return handleResponse(res, 404, "Commission invoice not found");
+    return handleResponse(res, 200, "Commission invoice fetched", document);
   } catch (error) {
     return handleResponse(res, error.statusCode || 500, error.message);
   }

@@ -134,6 +134,22 @@ const checkoutGroupSchema = new mongoose.Schema(
         type: Number,
         default: 0,
       },
+      commissionGstAmount: {
+        type: Number,
+        default: 0,
+      },
+      tcsRate: {
+        type: Number,
+        default: 0,
+      },
+      tcsAmount: {
+        type: Number,
+        default: 0,
+      },
+      tcsTaxableValue: {
+        type: Number,
+        default: 0,
+      },
       riderPayoutTotal: {
         type: Number,
         default: 0,

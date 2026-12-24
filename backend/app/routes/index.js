@@ -39,6 +39,7 @@ import customerUnreachableRoutes from "./customerUnreachableRoutes.js";
 import penaltyRoutes from "./penaltyRoutes.js";
 import orderEvidenceRoutes from "./orderEvidenceRoutes.js";
 import bestOffersRoute from "./bestOffersRoutes.js";
+import founderMessageRoute from "./founderMessageRoutes.js";
 
 import express from "express";
 
@@ -104,6 +105,7 @@ const setupRoutes = (app) => {
     router.use("/penalties", penaltyRoutes);
     router.use("/order-evidence", orderEvidenceRoutes);
     router.use("/best-offers", bestOffersRoute);
+    router.use("/founder-messages", founderMessageRoute);
 
     app.use("/api", router);
 }

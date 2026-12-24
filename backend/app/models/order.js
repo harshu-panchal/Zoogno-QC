@@ -64,6 +64,12 @@ const orderSchema = new mongoose.Schema(
       address: String,
       city: String,
       state: String,
+      // GST Place of Supply: the delivery State (2-digit GST code) and PIN the customer
+      // confirmed at checkout. stateCode is null on orders placed before it was captured,
+      // or by a client that did not confirm it; those keep the seller-State POS.
+      stateCode: String,
+      pincode: String,
+      stateConfirmed: { type: Boolean, default: false },
       phone: String,
       landmark: String,
       location: {
@@ -89,6 +95,7 @@ const orderSchema = new mongoose.Schema(
       deliveryFee: Number,
       handlingFee: Number,
       platformFee: Number,
+      packagingCharge: { type: Number, default: 0 },
       gst: Number,
       tip: {
         type: Number,
@@ -299,10 +306,43 @@ const orderSchema = new mongoose.Schema(
       grandTotal: { type: Number, default: 0 },
       sellerPayoutTotal: { type: Number, default: 0 },
       adminProductCommissionTotal: { type: Number, default: 0 },
-      // 18% GST on adminProductCommissionTotal (see COMMISSION_GST_RATE_PERCENT), deducted
-      // from the seller's payout at settlement time. Already netted out of
-      // sellerPayoutTotal above once settlement has run; kept here for audit/visibility.
+      // 18% GST on adminProductCommissionTotal (see COMMISSION_GST_RATE_PERCENT), already
+      // netted out of sellerPayoutTotal when the order is placed; kept for audit/visibility.
       commissionGstAmount: { type: Number, default: 0 },
+      // Rates in force when the order was priced; null on older orders.
+      commissionGstRate: { type: Number, default: null },
+      serviceGstRates: {
+        platformFee: { type: Number },
+        deliveryFee: { type: Number },
+        handlingFee: { type: Number },
+        surgeCharge: { type: Number },
+      },
+      // INCLUSIVE (every order before the switch, and when it is off) or ON_TOP, where restaurant
+      // food GST and fee GST were ADDED to the bill (utils/gstOnTop.js). Readers must check it.
+      gstPricingMode: { type: String, enum: ["INCLUSIVE", "ON_TOP"], default: "INCLUSIVE" },
+      // Restaurant packaging charge (GST-exclusive), paid to the restaurant less commission.
+      packagingCharge: { type: Number, default: 0 },
+      packagingCommission: { type: Number, default: 0 },
+      packagingCommissionRate: { type: Number, default: 0 },
+      // Section 9(5) GST on restaurant food + packaging, paid by Zoogno: { applicable, sac,
+      // gstRate, foodValue, discount, foodTaxableValue, foodGstAmount, packagingValue,
+      // packagingGstAmount, taxableValue, gstAmount, cgstAmount, sgstAmount, igstAmount }.
+      section95: { type: Object, default: undefined },
+      // GST added to each fee: { deliveryFee|surgeCharge|handlingFee|platformFee:
+      // { taxableValue, gstRate, gstAmount }, total }.
+      serviceFeeGst: { type: Object, default: undefined },
+      // GST TCS (s.52) withheld from sellerPayoutTotal, with the rate used.
+      tcsRate: { type: Number, default: 0 },
+      tcsAmount: { type: Number, default: 0 },
+      tcsTaxableValue: { type: Number, default: 0 },
+      tcsExclusionReason: { type: String, default: null },
+      // Seller GST position the order was priced under (effective = verified status).
+      sellerTaxProfile: {
+        gstStatus: { type: String, default: null },
+        gstin: { type: String, default: null },
+        ecoTaxMechanism: { type: String, default: null },
+        businessType: { type: String, default: null },
+      },
       riderPayoutBase: { type: Number, default: 0 },
       riderPayoutDistance: { type: Number, default: 0 },
       riderPayoutBonus: { type: Number, default: 0 },
@@ -400,6 +440,19 @@ const orderSchema = new mongoose.Schema(
       issuedAt: Date,
       status: { type: String, enum: ["ISSUED", "CANCELLED"] },
     },
+    // Documents ZOOGNO issued for this order under its own GSTIN (full records in the
+    // `zoognodocuments` collection): ZF / ZS to the customer, CR / CU commission to the seller,
+    // and credit notes. Only on orders priced with GST on top.
+    zoognoDocuments: [
+      {
+        _id: false,
+        documentId: { type: mongoose.Schema.Types.ObjectId, ref: "ZoognoDocument" },
+        series: String,
+        docType: String,
+        documentNo: String,
+        issuedAt: Date,
+      },
+    ],
     // Audit trail of every time an admin FORCED this order's status (see adminOrderStatusService).
     adminStatusOverrides: [
       {

@@ -30,6 +30,7 @@ import { useSellerEarnings } from "../context/SellerEarningsContext";
 import Pagination from "@shared/components/ui/Pagination";
 import { sellerApi } from "../services/sellerApi";
 import MyInvoicesTable from "../components/MyInvoicesTable";
+import CommissionInvoicesTable from "../components/CommissionInvoicesTable";
 
 const GST_CURRENT_FY = (() => {
   const now = new Date();
@@ -44,6 +45,18 @@ const GST_FY_OPTIONS = (() => {
 })();
 
 const GST_REPORT_TYPES = [
+  {
+    id: "gst_rate_summary",
+    label: "My GST by Rate",
+    desc: "Taxable value and GST on your sales for each GST rate and month, net of returns",
+    icon: HiOutlineBanknotes,
+  },
+  {
+    id: "seller_tcs",
+    label: "My TCS Statement",
+    desc: "GST TCS withheld from your payouts, by month, net of returns",
+    icon: HiOutlineBanknotes,
+  },
   {
     id: "seller_sales",
     label: "My Sales GST",
@@ -60,6 +73,12 @@ const GST_REPORT_TYPES = [
     id: "commission",
     label: "Commission Invoice GST",
     desc: "Zoogno's commission invoices to you, including GST on commission",
+    icon: HiOutlineBriefcase,
+  },
+  {
+    id: "zoogno_commission",
+    label: "My Commission Invoices (CR / CU)",
+    desc: "Zoogno's numbered commission invoices to you, by month - registered sellers can use them for input tax credit",
     icon: HiOutlineBriefcase,
   },
   {
@@ -437,6 +456,11 @@ const Transactions = () => {
       {/* This seller's own dual-numbered invoices (server-scoped to the logged-in seller) */}
       <BlurFade delay={0.38}>
         <MyInvoicesTable />
+      </BlurFade>
+
+      {/* Zoogno's commission invoices to this seller (CR / CU) */}
+      <BlurFade delay={0.39}>
+        <CommissionInvoicesTable />
       </BlurFade>
 
       <BlurFade delay={0.4}>

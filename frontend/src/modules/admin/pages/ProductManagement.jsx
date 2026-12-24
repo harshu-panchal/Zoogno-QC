@@ -83,7 +83,9 @@ const ProductManagement = () => {
         tags: '',
         weight: '',
         brand: '',
+        productType: '',
         hsnCode: '',
+        gstRate: 18,
         upcNumber: '',
         mainImage: null,
         galleryImages: [],
@@ -202,13 +204,19 @@ const ProductManagement = () => {
             return toast.error('Please fill all required fields, including categories');
         }
 
-        // HSN Code Validation
-        if (!formData.hsnCode) {
-            return toast.error("Please provide an HSN Code");
+        if (!formData.productType) {
+            return toast.error("Please choose a Product Type");
         }
-        const hsnRegex = /^(?:\d{4}|\d{6}|\d{8})$/;
-        if (!hsnRegex.test(formData.hsnCode)) {
-            return toast.error("HSN Code must be exactly 4, 6, or 8 digits (numeric only)");
+
+        // HSN Code Validation (food products get the restaurant SAC automatically)
+        if (formData.productType !== 'FOOD') {
+            if (!formData.hsnCode) {
+                return toast.error("Please provide an HSN Code");
+            }
+            const hsnRegex = /^(?:\d{4}|\d{6}|\d{8})$/;
+            if (!hsnRegex.test(formData.hsnCode) || String(formData.hsnCode).startsWith('9963')) {
+                return toast.error("HSN Code must be exactly 4, 6, or 8 digits (numeric only)");
+            }
         }
 
         // UPC Number Validation
@@ -239,7 +247,11 @@ const ProductManagement = () => {
             data.append('brand', formData.brand);
             data.append('weight', formData.weight);
             data.append('tags', formData.tags);
-            data.append('hsnCode', formData.hsnCode);
+            data.append('productType', formData.productType);
+            if (formData.productType !== 'FOOD') {
+                data.append('hsnCode', formData.hsnCode);
+                data.append('gstRate', formData.gstRate);
+            }
             if (formData.upcNumber) {
                 data.append('upcNumber', formData.upcNumber);
             }
@@ -379,7 +391,9 @@ const ProductManagement = () => {
                 tags: Array.isArray(item.tags) ? item.tags.join(', ') : item.tags || '',
                 weight: item.weight || '',
                 brand: item.brand || '',
+                productType: item.productType || '',
                 hsnCode: item.hsnCode || '',
+                gstRate: item.gstRate !== undefined && item.gstRate !== null ? Number(item.gstRate) : 18,
                 upcNumber: item.upcNumber || '',
                 mainImage: item.mainImage || null,
                 galleryImages: item.galleryImages || item.images || [],
@@ -401,7 +415,7 @@ const ProductManagement = () => {
                 salePrice: '', stock: '', lowStockAlert: 5, unit: 'packet',
                 header: '', categoryId: '', subcategoryId: '', status: 'active',
                 isFeatured: false, tags: '', weight: '', brand: '',
-                hsnCode: '', upcNumber: '',
+                productType: '', hsnCode: '', gstRate: 18, upcNumber: '',
                 mainImage: null, galleryImages: [],
                 variants: [
                     { id: Date.now(), name: 'Default', price: '', salePrice: '', stock: '', sku: '' }
@@ -929,6 +943,32 @@ const ProductManagement = () => {
                                                     />
                                                 </div>
                                             </div>
+                                            <div className="space-y-1.5 flex flex-col">
+                                                <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest ml-1">Product Type <span className="text-rose-500">*</span></label>
+                                                <select
+                                                    value={formData.productType}
+                                                    onChange={(e) => {
+                                                        const productType = e.target.value;
+                                                        setFormData((prev) => ({
+                                                            ...prev,
+                                                            productType,
+                                                            // Moving food to goods: the restaurant SAC is not a goods HSN.
+                                                            ...(productType === 'GOODS' && String(prev.hsnCode || '').startsWith('9963') ? { hsnCode: '', gstRate: 18 } : {}),
+                                                        }));
+                                                    }}
+                                                    className="w-full px-4 py-2.5 bg-slate-100 border-none rounded-xl text-xs font-bold outline-none cursor-pointer"
+                                                >
+                                                    <option value="">Select Product Type</option>
+                                                    <option value="FOOD">Food Products</option>
+                                                    <option value="GOODS">Grocery / Other Products</option>
+                                                </select>
+                                                {formData.productType === 'FOOD' && (
+                                                    <p className="text-[10px] text-emerald-700 bg-emerald-50 rounded-lg px-3 py-2 ml-1">
+                                                        GST is applied automatically: 5% under Section 9(5), SAC 996331. Zoogno pays this GST and invoices the food.
+                                                    </p>
+                                                )}
+                                            </div>
+                                            {formData.productType === 'GOODS' && (
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                 <div className="space-y-1.5 flex flex-col">
                                                     <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest ml-1">HSN Code <span className="text-rose-500">*</span></label>
@@ -940,6 +980,23 @@ const ProductManagement = () => {
                                                     />
                                                     <p className="text-[10px] text-slate-500 ml-1">Must be 4, 6 or 8 digits</p>
                                                 </div>
+                                                <div className="space-y-1.5 flex flex-col">
+                                                    <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest ml-1">GST Rate (%) <span className="text-rose-500">*</span></label>
+                                                    <select
+                                                        value={String(formData.gstRate)}
+                                                        onChange={(e) => setFormData({ ...formData, gstRate: Number(e.target.value) })}
+                                                        className="w-full px-4 py-2.5 bg-slate-100 border-none rounded-xl text-xs font-bold outline-none cursor-pointer"
+                                                    >
+                                                        <option value="0">0% (Exempt)</option>
+                                                        <option value="5">5%</option>
+                                                        <option value="12">12%</option>
+                                                        <option value="18">18%</option>
+                                                        <option value="28">28%</option>
+                                                    </select>
+                                                </div>
+                                            </div>
+                                            )}
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                 <div className="space-y-1.5 flex flex-col">
                                                     <label className="text-[9px] font-bold text-slate-400 uppercase tracking-widest ml-1">UPC Number</label>
                                                     <input

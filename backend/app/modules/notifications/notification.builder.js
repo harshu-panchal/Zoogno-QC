@@ -439,6 +439,15 @@ function eventDefinition(eventType) {
         title: () => "Pending charge recovered",
         body: (payload) => payload.customerMessage || "Your pending charge has been recovered.",
       };
+    case NOTIFICATION_EVENTS.FOUNDER_MESSAGE_REPLY:
+      return {
+        role: NOTIFICATION_ROLES.CUSTOMER,
+        recipientIds: (payload) => normalizeIdList(payload.userId || payload.customerId),
+        title: () => "Reply from the Founder",
+        body: (payload) =>
+          truncateText(payload.replyPreview, 120) ||
+          "The founder has replied to your letter. Tap to read.",
+      };
     default:
       return null;
   }
@@ -481,6 +490,15 @@ function eventData(eventType, payload = {}, role) {
       orderId: String(payload.orderId || "").trim() || undefined,
       caseId: String(payload.caseId || "").trim() || undefined,
       link: `${getFrontendBaseUrl()}/admin/customer-unreachable`,
+      ...(payload.data || {}),
+    };
+  }
+
+  if (eventType === NOTIFICATION_EVENTS.FOUNDER_MESSAGE_REPLY) {
+    return {
+      eventType,
+      messageId: String(payload.messageId || "").trim() || undefined,
+      link: `${getFrontendBaseUrl()}/write-to-founder?tab=letters`,
       ...(payload.data || {}),
     };
   }

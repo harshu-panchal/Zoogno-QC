@@ -6,6 +6,8 @@ import Delivery from "../models/delivery.js";
 import handleResponse from "../utils/helper.js";
 import getPagination from "../utils/pagination.js";
 import { listInvoices, getInvoiceById } from "../services/gst/invoiceService.js";
+import { listZoognoDocuments, getZoognoDocumentById } from "../services/gst/zoognoInvoiceService.js";
+import { ZOOGNO_REPORTS, generateZoognoReportCsv } from "../services/gst/zoognoReportService.js";
 import { getAdminFinanceSummary } from "../services/finance/walletService.js";
 import { getLedgerEntries } from "../services/finance/ledgerService.js";
 import { bulkProcessPayouts } from "../services/finance/payoutService.js";
@@ -32,6 +34,9 @@ import {
 import {
   listGstTransactions,
   generateSellerSalesGstCsv,
+  generateGstRateSummaryCsv,
+  generateMoneyBreakdownCsv,
+  generateSellerTcsCsv,
   generateZoognoServiceInvoiceCsv,
   generateSellerCommissionCsv,
   generateZoognoCommissionSummaryCsv,
@@ -459,6 +464,36 @@ export const listAdminInvoicesController = async (req, res) => {
   }
 };
 
+/**
+ * GET /finance/zoogno-documents - Zoogno's OWN documents under its GSTIN: ZF (restaurant order,
+ * Section 9(5)), ZS (order fees), CR / CU (commission to registered / unregistered sellers),
+ * with their credit notes. Filters: series (comma list), sellerId, docType, status,
+ * financialYear, startDate, endDate, search, page, limit.
+ */
+export const listZoognoDocumentsController = async (req, res) => {
+  try {
+    const { series, sellerId, search, docType, status, financialYear, startDate, endDate } = req.query || {};
+    const pagination = getPagination(req, { defaultLimit: 25, maxLimit: 100 });
+    const result = await listZoognoDocuments(
+      { series, sellerId, search, docType, status, financialYear, startDate, endDate },
+      pagination,
+    );
+    return handleResponse(res, 200, "Zoogno documents fetched", result);
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
+export const getZoognoDocumentController = async (req, res) => {
+  try {
+    const document = await getZoognoDocumentById(req.params.documentId);
+    if (!document) return handleResponse(res, 404, "Document not found");
+    return handleResponse(res, 200, "Document fetched", document);
+  } catch (error) {
+    return handleResponse(res, 500, error.message);
+  }
+};
+
 export const getAdminInvoiceController = async (req, res) => {
   try {
     const invoice = await getInvoiceById(req.params.invoiceId);
@@ -473,6 +508,9 @@ export const getAdminInvoiceController = async (req, res) => {
  * GET /finance/gst/download?reportType=seller_sales&...
  * Supported reportType values:
  *   seller_sales | documents_issued | service_invoice | commission | settlement | reconciliation | ca_package
+ *   and, for Zoogno's own GSTIN: zoogno_documents_issued | section_9_5 | zoogno_commission | zoogno_hsn_summary
+ *   | service_fees_hsn_summary | service_fees_documents_issued | commission_registered
+ *   | commission_unregistered | commission_hsn_summary | commission_documents_issued
  */
 export const downloadGstReportController = async (req, res) => {
   try {
@@ -522,6 +560,9 @@ export const downloadGstReportController = async (req, res) => {
 
     const generators = {
       seller_sales: { fn: generateSellerSalesGstCsv, name: "Seller_Sales_GST" },
+      seller_tcs: { fn: generateSellerTcsCsv, name: "Seller_Wise_TCS" },
+      gst_rate_summary: { fn: generateGstRateSummaryCsv, name: "GST_Rate_Summary" },
+      money_breakdown: { fn: generateMoneyBreakdownCsv, name: "Order_Money_Breakdown" },
       documents_issued: { fn: generateDocumentsIssuedCsv, name: "Documents_Issued" },
       service_invoice: { fn: generateZoognoServiceInvoiceCsv, name: "Zoogno_Service_Invoices" },
       commission: { fn: generateSellerCommissionCsv, name: "Seller_Commission" },
@@ -529,6 +570,10 @@ export const downloadGstReportController = async (req, res) => {
       seller_commission_summary: { fn: generateSellerWiseCommissionSummaryCsv, name: "Seller_Wise_Commission_Summary" },
       settlement: { fn: generateSettlementReportCsv, name: "Seller_Settlement" },
       reconciliation: { fn: generateGstReconciliationCsv, name: "GST_Reconciliation_Summary" },
+      // Zoogno's own GSTIN, from its document register (ZF / ZS / CR / CU)
+      ...Object.fromEntries(
+        Object.entries(ZOOGNO_REPORTS).map(([type, r]) => [type, { fn: (p) => generateZoognoReportCsv(type, p), name: r.name }]),
+      ),
     };
 
     const gen = generators[reportType];

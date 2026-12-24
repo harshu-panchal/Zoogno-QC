@@ -1,3 +1,4 @@
+import { businessTypeOf, verificationStatusOf } from "../../../utils/sellerGst.js";
 const SELLER_DOC_LABELS = {
   tradeLicense: "Trade License",
   gstCertificate: "GST Certificate",
@@ -91,6 +92,10 @@ export function formatSellerApplication(seller) {
       : 40,
     missingInfo,
     gstin: seller.gstin || "",
+    gstStatus: seller.gstStatus || "UNREGISTERED",
+    gstVerificationStatus: verificationStatusOf(seller),
+    businessType: businessTypeOf(seller),
+    fssaiNumber: seller.fssaiNumber || "",
     cinNumber: seller.cinNumber || "",
     panNumber: seller.panNumber || "",
     tradeLicenseNumber: seller.tradeLicenseNumber || "",

@@ -20,10 +20,13 @@ import {
     ShoppingBag,
     Clock,
     CheckCircle2,
-    XCircle
+    XCircle,
+    Printer
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useToast } from '@shared/components/ui/Toast';
+import PrinterSettingsModal from '@shared/invoice/PrinterSettingsModal';
+import { readPrinterSettings } from '@shared/invoice/printerSettings';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     getLegacyStatusFromOrder,
@@ -36,6 +39,8 @@ const OrdersList = () => {
     const { showToast } = useToast();
     const [searchTerm, setSearchTerm] = useState('');
     const [dateRange, setDateRange] = useState('All Time');
+    const [printerSettings, setPrinterSettings] = useState(() => readPrinterSettings());
+    const [isPrinterSettingsOpen, setIsPrinterSettingsOpen] = useState(false);
     const [orders, setOrders] = useState([]);
     const [summary, setSummary] = useState({
         totalOrders: 0,
@@ -273,6 +278,18 @@ const OrdersList = () => {
                     <p className="ds-description mt-1">View and manage all orders.</p>
                 </div>
                 <div className="flex items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={() => setIsPrinterSettingsOpen(true)}
+                        title="Printer settings"
+                        className="flex items-center gap-2 px-4 py-2.5 bg-white ring-1 ring-slate-200 text-slate-700 rounded-lg text-xs font-bold uppercase hover:bg-slate-50 transition-all shadow-sm active:scale-95"
+                    >
+                        <Printer className="h-4 w-4 text-slate-600" />
+                        <span>PRINTER</span>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-600">
+                            {printerSettings.paperWidth}
+                        </span>
+                    </button>
                     <button
                         onClick={handleExport}
                         className="bg-[#116A29] hover:bg-[#0e5621] text-white rounded-lg font-bold uppercase shadow-md transition-all flex items-center justify-center gap-2 px-5 py-2.5 active:scale-95 text-sm"
@@ -554,6 +571,11 @@ const OrdersList = () => {
                 variant="danger"
                 onConfirm={() => applyStatusChange(pendingChange.orderId, pendingChange.to)}
                 onCancel={() => setPendingChange(null)}
+            />
+            <PrinterSettingsModal
+                open={isPrinterSettingsOpen}
+                onClose={() => setIsPrinterSettingsOpen(false)}
+                onSave={setPrinterSettings}
             />
         </div>
     );

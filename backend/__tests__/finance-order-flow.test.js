@@ -92,6 +92,11 @@ jest.unstable_mockModule("../app/models/customer.js", () => ({
   default: { findByIdAndUpdate: jest.fn() },
 }));
 jest.unstable_mockModule("../app/models/wallet.js", () => ({ default: {} }));
+jest.unstable_mockModule("../app/services/bestOfferService.js", () => ({
+  refundOfferBudgetForCancelledOrder: jest.fn(),
+  computeProportionalDiscountRefund: jest.fn(() => 0),
+  reserveOfferBudgetAtomic: jest.fn(),
+}));
 jest.unstable_mockModule("../app/services/gst/gstTransactionService.js", () => ({
   createGstTransactionsForOrder: jest.fn().mockResolvedValue(undefined),
 }));

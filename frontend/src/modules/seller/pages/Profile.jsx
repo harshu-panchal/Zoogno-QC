@@ -26,13 +26,29 @@ import {
   Upload,
   Sparkles,
   Check,
+  Printer,
 } from "lucide-react";
 import { sellerApi } from "../services/sellerApi";
 import { toast } from "sonner";
 import Card from "@shared/components/ui/Card";
 import Button from "@shared/components/ui/Button";
 import Modal from "@shared/components/ui/Modal";
+import PrinterSettingsModal from "@shared/invoice/PrinterSettingsModal";
+import { readPrinterSettings } from "@shared/invoice/printerSettings";
 import MapPicker from "../../../shared/components/MapPicker";
+
+// The seller's GST verification state as shown next to the GSTIN.
+const GST_VERIFICATION_DISPLAY = {
+  VERIFIED: { label: "Verified", className: "border-emerald-200 bg-emerald-50 text-emerald-700" },
+  PENDING: { label: "Verification pending", className: "border-amber-200 bg-amber-50 text-amber-700" },
+  REJECTED: { label: "Rejected", className: "border-rose-200 bg-rose-50 text-rose-700" },
+};
+function gstVerificationOf(profile) {
+  if (!profile) return null;
+  const registered = ["REGISTERED", "COMPOSITION"].includes(profile.gstStatus);
+  const status = profile.gstVerification?.status || (registered ? "PENDING" : null);
+  return GST_VERIFICATION_DISPLAY[status] || null;
+}
 
 const SellerProfile = () => {
   const [profile, setProfile] = useState(null);
@@ -40,6 +56,8 @@ const SellerProfile = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isMapOpen, setIsMapOpen] = useState(false);
+  const [printerSettings, setPrinterSettings] = useState(() => readPrinterSettings());
+  const [isPrinterSettingsOpen, setIsPrinterSettingsOpen] = useState(false);
 
   // Bank/UPI details are the payout destination — editing them is gated behind its own
   // OTP step-up verification, independent of the general "Edit Profile" toggle above.
@@ -139,6 +157,8 @@ const SellerProfile = () => {
         cinNumber: data.cinNumber || "",
         tradeLicenseNumber: data.tradeLicenseNumber || "",
         gstin: data.gstin || "",
+        fssaiNumber: data.fssaiNumber || "",
+        packagingCharge: data.packagingCharge ? String(data.packagingCharge) : "",
         documents: data.documents || {},
         bankDetails: data.bankDetails || {
           accountHolderName: "",
@@ -376,7 +396,11 @@ const SellerProfile = () => {
         panNumber: formData.panNumber,
         cinNumber: formData.cinNumber,
         tradeLicenseNumber: formData.tradeLicenseNumber,
-        gstin: formData.gstin,
+        gstin: (formData.gstin || "").trim().toUpperCase(),
+        fssaiNumber: (formData.fssaiNumber || "").trim(),
+        ...(profile?.businessType === "RESTAURANT"
+          ? { packagingCharge: Number(formData.packagingCharge || 0) }
+          : {}),
         category: formData.category,
         description: formData.description,
         locality: formData.locality,
@@ -581,7 +605,18 @@ const SellerProfile = () => {
           </div>
 
           {/* Action Button */}
-          <div className="pb-2 md:pb-4 w-full md:w-auto">
+          <div className="pb-2 md:pb-4 w-full md:w-auto flex flex-col sm:flex-row gap-3">
+            <Button
+              type="button"
+              onClick={() => setIsPrinterSettingsOpen(true)}
+              className="w-full md:w-auto bg-white/10 backdrop-blur-md text-white border border-white/20 hover:bg-white hover:text-slate-950 transition-all rounded-lg px-5 py-4 md:py-5 flex items-center justify-center gap-2.5 font-black tracking-[1.5px] text-xs shadow-[0_20px_40px_rgba(0,0,0,0.1)] whitespace-nowrap"
+            >
+              <Printer size={18} />
+              <span>PRINTER</span>
+              <span className="rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold uppercase">
+                {printerSettings.paperWidth}
+              </span>
+            </Button>
             {!isEditing ? (
               <Button
                 onClick={() => setIsEditing(true)}
@@ -889,8 +924,16 @@ const SellerProfile = () => {
                 </div>
 
                 <div className="space-y-3">
-                  <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
+                  <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1 flex items-center gap-2">
                     GSTIN
+                    {(() => {
+                      const v = gstVerificationOf(profile);
+                      return v ? (
+                        <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold normal-case tracking-normal ${v.className}`}>
+                          {v.label}
+                        </span>
+                      ) : null;
+                    })()}
                   </label>
                   <div className="relative group">
                     <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-slate-900 transition-colors">
@@ -902,10 +945,70 @@ const SellerProfile = () => {
                       value={formData.gstin}
                       onChange={handleChange}
                       disabled={!isEditing}
+                      maxLength={15}
+                      placeholder="Leave empty if not GST registered"
+                      className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:bg-white focus:border-slate-300 transition-all disabled:opacity-70 uppercase"
+                    />
+                  </div>
+                  {profile?.gstVerification?.status === "REJECTED" && profile.gstVerification.remarks && (
+                    <p className="ml-1 text-[11px] font-semibold text-rose-600">Rejected: {profile.gstVerification.remarks}</p>
+                  )}
+                  {isEditing && (
+                    <p className="ml-1 text-[11px] font-medium text-slate-500">
+                      A changed GSTIN is checked again by our team. Until it is verified, new orders are billed without GST.
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
+                    FSSAI Licence Number
+                  </label>
+                  <div className="relative group">
+                    <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-slate-900 transition-colors">
+                      <FileCheck size={18} />
+                    </div>
+                    <input
+                      type="text"
+                      name="fssaiNumber"
+                      inputMode="numeric"
+                      maxLength={14}
+                      value={formData.fssaiNumber || ""}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, fssaiNumber: e.target.value.replace(/\D/g, "").slice(0, 14) }))}
+                      disabled={!isEditing}
+                      placeholder="14 digits (required for food sellers)"
                       className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:bg-white focus:border-slate-300 transition-all disabled:opacity-70"
                     />
                   </div>
                 </div>
+
+                {profile?.businessType === "RESTAURANT" && (
+                  <div className="space-y-3">
+                    <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
+                      Packaging Charge per Order (₹)
+                    </label>
+                    <div className="relative group">
+                      <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-slate-900 transition-colors">
+                        <Briefcase size={18} />
+                      </div>
+                      <input
+                        type="number"
+                        name="packagingCharge"
+                        min={0}
+                        max={1000}
+                        step="0.5"
+                        value={formData.packagingCharge || ""}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, packagingCharge: e.target.value }))}
+                        disabled={!isEditing}
+                        placeholder="0"
+                        className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:bg-white focus:border-slate-300 transition-all disabled:opacity-70"
+                      />
+                    </div>
+                    <p className="ml-1 text-[11px] font-medium text-slate-500">
+                      Added to each order without GST; 5% GST is added on top. Paid to you, less commission.
+                    </p>
+                  </div>
+                )}
 
                 <div className="space-y-3">
                   <label className="text-xs font-black uppercase tracking-widest text-slate-600 ml-1">
@@ -1342,6 +1445,11 @@ const SellerProfile = () => {
           )}
         </div>
       </Modal>
+      <PrinterSettingsModal
+        open={isPrinterSettingsOpen}
+        onClose={() => setIsPrinterSettingsOpen(false)}
+        onSave={setPrinterSettings}
+      />
     </div>
   );
 };

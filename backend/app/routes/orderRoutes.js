@@ -3,6 +3,7 @@ import {
   placeOrder,
   getMyOrders,
   getOrderDetails,
+  getOrderBill,
   cancelOrder,
   updateOrderStatus,
   dispatchOrderToDelivery,
@@ -104,6 +105,8 @@ router.post(
 );
 router.get("/my-orders", verifyToken, getMyOrders);
 router.get("/details/:orderId", verifyToken, getOrderDetails);
+// Printable bill (customer, the order's seller, admin). ?issue=1: seller/admin printing before pickup.
+router.get("/:orderId/bill", verifyToken, getOrderBill);
 router.get("/tracking/:orderId", verifyToken, getOrderTrackingState);
 router.put("/cancel/:orderId", verifyToken, cancelOrder);
 router.post("/:orderId/returns", verifyToken, requestReturn);

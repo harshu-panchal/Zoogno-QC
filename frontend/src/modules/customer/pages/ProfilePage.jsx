@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
     User, MapPin, Package, CreditCard, Wallet, ChevronRight,
-    LogOut, ShieldCheck, Heart, HelpCircle, Info, Edit2, ChevronLeft, Bell
+    LogOut, ShieldCheck, Heart, HelpCircle, Info, Edit2, ChevronLeft, Bell, FilePenLine
 } from 'lucide-react';
 import { useAuth } from '@core/context/AuthContext';
 import { useSettings } from '@core/context/SettingsContext';
@@ -215,6 +215,14 @@ const ProfilePage = () => {
                                 path="/about"
                                 color="#14b8a6"
                                 bg="rgba(45,212,191,0.08)"
+                            />
+                            <MenuItem
+                                icon={FilePenLine}
+                                label="Write to the founder"
+                                sub="Tell us your thoughts"
+                                path="/write-to-founder"
+                                color="#0A361F"
+                                bg="rgba(10,54,31,0.10)"
                             />
                         </div>
                     </div>

@@ -42,6 +42,7 @@ const Dashboard = React.lazy(() => import("../pages/Dashboard"));
 const GstReports = React.lazy(() => import("../pages/GstReports"));
 const GstConfig = React.lazy(() => import("../pages/GstConfig"));
 const InvoiceRegister = React.lazy(() => import("../pages/InvoiceRegister"));
+const SellerGstVerification = React.lazy(() => import("../pages/SellerGstVerification"));
 const CategoryManagement = React.lazy(
   () => import("../pages/CategoryManagement"),
 );
@@ -106,6 +107,7 @@ const CustomerUnreachable = React.lazy(() => import("../pages/CustomerUnreachabl
 const UnreachableChargeEarnings = React.lazy(() => import("../pages/UnreachableChargeEarnings"));
 const SellerDetail = React.lazy(() => import("../pages/SellerDetail"));
 const SupportTickets = React.lazy(() => import("../pages/SupportTickets"));
+const FounderMessages = React.lazy(() => import("../pages/FounderMessages"));
 const ReviewModeration = React.lazy(() => import("../pages/ReviewModeration"));
 const FleetTracking = React.lazy(() => import("../pages/FleetTracking"));
 const CouponManagement = React.lazy(() => import("../pages/CouponManagement"));
@@ -188,6 +190,7 @@ const navItems = [
     permission: "support",
     children: [
       { label: "Help Tickets", path: "/admin/support-tickets" },
+      { label: "Founder Letters", path: "/admin/founder-messages" },
       { label: "Review Content", path: "/admin/moderation" },
     ],
   },
@@ -236,6 +239,7 @@ const navItems = [
     color: "violet",
     permission: "wallet",
     children: [
+      { label: "Seller GST Verification", path: "/admin/gst/sellers" },
       { label: "Invoice Register", path: "/admin/gst/invoices" },
       { label: "Download Reports", path: "/admin/gst/reports" },
       { label: "GST Tax Config", path: "/admin/gst/config" },
@@ -427,6 +431,7 @@ const AdminRoutes = () => {
         <Route path="/sellers/active" element={hasAccess("sellers") ? <ActiveSellers /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/sellers/active/:id" element={hasAccess("sellers") ? <SellerDetail /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/support-tickets" element={hasAccess("support") ? <SupportTickets /> : <Navigate to="/admin/profile" replace />} />
+        <Route path="/founder-messages" element={hasAccess("support") ? <FounderMessages /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/moderation" element={hasAccess("support") ? <ReviewModeration /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/experience-studio" element={hasAccess("marketing") ? <ContentManager /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/hero-categories" element={hasAccess("marketing") ? <HeroCategoriesPerPage /> : <Navigate to="/admin/profile" replace />} />
@@ -466,6 +471,7 @@ const AdminRoutes = () => {
         <Route path="/wallet" element={hasAccess("wallet") ? <AdminWallet /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/earnings" element={hasAccess("wallet") ? <AdminEarnings /> : <Navigate to="/admin/profile" replace />} />
         {/* GST Reports & Config */}
+        <Route path="/gst/sellers" element={hasAccess("wallet") ? <SellerGstVerification /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/gst/invoices" element={hasAccess("wallet") ? <InvoiceRegister /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/gst/reports" element={hasAccess("wallet") ? <GstReports /> : <Navigate to="/admin/profile" replace />} />
         <Route path="/gst/config" element={hasAccess("wallet") ? <GstConfig /> : <Navigate to="/admin/profile" replace />} />

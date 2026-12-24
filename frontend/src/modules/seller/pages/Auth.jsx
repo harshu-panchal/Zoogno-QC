@@ -53,7 +53,7 @@ const createInitialVerificationState = () => ({
 });
 
 const REQUIRED_DOCUMENT_CONFIG = [
-  { id: "tradeLicense", label: "Trade License" },
+  { id: "tradeLicense", label: "Trade License (optional)", optional: true },
   { id: "gstCertificate", label: "GST Certificate" },
   { id: "idProof", label: "ID Proof" },
   { id: "sellerImage", label: "Seller Photo" },
@@ -80,6 +80,8 @@ function defaultSignupFormData() {
     cinNumber: "",
     tradeLicenseNumber: "",
     gstin: "",
+    businessType: "GOODS", // "GOODS" or "RESTAURANT" (cooked food, GST paid by Zoogno under 9(5))
+    fssaiNumber: "",
     bagOption: "", // "purchase", "query", or "none"
     zone: "",
   };
@@ -223,6 +225,7 @@ const Auth = () => {
 
   const getMissingRequiredDocuments = () =>
     REQUIRED_DOCUMENT_CONFIG.filter((doc) => {
+      if (doc.optional) return false;
       if (!hasGst && doc.id === "gstCertificate") return false;
       return !documents[doc.id];
     });
@@ -380,16 +383,19 @@ const Auth = () => {
         toast.success("Verification OTP sent to your email.");
       }
     } catch (error) {
+      // No code was sent, so hide the code box - except on "wait before resending" (429),
+      // where the earlier code is still good.
       updateVerificationState(field, {
         isSending: false,
         status: "idle",
+        isOtpVisible: error?.response?.status === 429,
       });
       console.error("[OTP] code:", error?.code, "| message:", error?.message, error);
       if (field === "phone" && otpProvider === "firebase") resetRecaptcha();
       toast.error(
         field === "phone" && otpProvider === "firebase"
           ? firebaseErrorMessage(error)
-          : (error.message || error.response?.data?.message || "Failed to send OTP"),
+          : (error.response?.data?.message || error.message || "Failed to send OTP"),
       );
     }
   };
@@ -451,7 +457,7 @@ const Auth = () => {
       toast.error(
         field === "phone" && otpProvider === "firebase"
           ? firebaseErrorMessage(error)
-          : (error.message || error.response?.data?.message || "Failed to verify OTP"),
+          : (error.response?.data?.message || error.message || "Failed to verify OTP"),
       );
     }
   };
@@ -633,8 +639,9 @@ const Auth = () => {
                return;
             }
           }
-          if (!formData.tradeLicenseNumber.trim()) {
-             toast.error("Please enter your Trade License Number.");
+          const fssai = (formData.fssaiNumber || "").trim();
+          if (fssai && !/^\d{14}$/.test(fssai)) {
+             toast.error("FSSAI licence number must be 14 digits.");
              return;
           }
           const missingRequiredDocuments = getMissingRequiredDocuments();
@@ -1591,21 +1598,57 @@ const Auth = () => {
                       </p>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
-                        <div className="relative group">
+                        <div className="relative group self-center">
                           <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-violet-600 transition-colors">
                             <FileText size={18} />
                           </div>
                           <input
                             type="text"
                             name="tradeLicenseNumber"
-                            required
-                            placeholder="Trade License Number"
+                            placeholder="Trade License Number (optional)"
                             className="w-full pl-12 pr-6 py-3 bg-white border border-slate-200/80 rounded-2xl text-sm font-bold text-slate-800 shadow-[0_4px_12px_rgba(0,0,0,0.03)] outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-500 transition-all duration-300 placeholder:text-slate-400"
                             value={formData.tradeLicenseNumber}
                             onChange={handleChange}
                           />
                         </div>
                         
+                        <div className="grid grid-cols-2 gap-2">
+                          {[
+                            { value: "GOODS", title: "Shop / Goods", note: "Grocery, retail, packaged items" },
+                            { value: "RESTAURANT", title: "Restaurant", note: "Cooked food" },
+                          ].map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => setFormData({ ...formData, businessType: opt.value })}
+                              className={`rounded-2xl border px-4 py-3 text-left transition-all ${
+                                (formData.businessType || "GOODS") === opt.value
+                                  ? "border-brand-500 bg-brand-50 ring-2 ring-brand-500/20"
+                                  : "border-slate-200 bg-white hover:border-slate-300"
+                              }`}
+                            >
+                              <span className="block text-sm font-bold text-slate-800">{opt.title}</span>
+                              <span className="block text-[11px] font-medium text-slate-500">{opt.note}</span>
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="relative group self-center">
+                          <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-violet-600 transition-colors">
+                            <FileText size={18} />
+                          </div>
+                          <input
+                            type="text"
+                            name="fssaiNumber"
+                            inputMode="numeric"
+                            maxLength={14}
+                            placeholder={formData.businessType === "RESTAURANT" ? "FSSAI Licence Number (14 digits)" : "FSSAI Licence Number (optional)"}
+                            className="w-full pl-12 pr-6 py-3 bg-white border border-slate-200/80 rounded-2xl text-sm font-bold text-slate-800 shadow-[0_4px_12px_rgba(0,0,0,0.03)] outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-500 transition-all duration-300 placeholder:text-slate-400"
+                            value={formData.fssaiNumber || ""}
+                            onChange={(e) => setFormData({ ...formData, fssaiNumber: e.target.value.replace(/\D/g, "").slice(0, 14) })}
+                          />
+                        </div>
+
                         <div className="flex items-center gap-3 py-2 px-1">
                           <input 
                             type="checkbox" 
@@ -1620,6 +1663,7 @@ const Auth = () => {
                         </div>
 
                         {hasGst && (
+                          <div>
                           <div className="relative group">
                             <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-violet-600 transition-colors">
                               <FileText size={18} />
@@ -1633,6 +1677,10 @@ const Auth = () => {
                               value={formData.gstin}
                               onChange={handleChange}
                             />
+                          </div>
+                            <p className="mt-1.5 px-1 text-[11px] font-medium text-slate-500">
+                              Our team checks your GSTIN before it is used on invoices. Until then, orders are billed without GST.
+                            </p>
                           </div>
                         )}
                       </div>

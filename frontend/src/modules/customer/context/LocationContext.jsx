@@ -15,6 +15,13 @@ const LocationContext = createContext(undefined);
 // who previously only had the default/static location cached.
 const STORAGE_KEY = "location_v2";
 
+// Locations saved before the fix carry the old default "Indore, Madhya Pradesh 452018" even
+// when the address is elsewhere: drop those parts so checkout asks for the real State / PIN.
+const isStaleIndoreDefault = (loc) =>
+  loc?.pincode === "452018" &&
+  loc?.city === "Indore" &&
+  !/indore|452018/i.test(String(loc?.address || loc?.name || ""));
+
 export const LocationProvider = ({ children }) => {
   // Default location (used until we can resolve a better one)
   const [currentLocation, setCurrentLocation] = useState({
@@ -57,6 +64,7 @@ export const LocationProvider = ({ children }) => {
           address: newLoc.name,
           city: newLoc.city,
           state: newLoc.state,
+          stateCode: newLoc.stateCode || "",
           pincode: newLoc.pincode,
           latitude: newLoc.latitude,
           longitude: newLoc.longitude,
@@ -102,12 +110,16 @@ export const LocationProvider = ({ children }) => {
       setIsFetchingLocation(true);
       setLocationError(null);
 
+      // No address found for these coordinates: leave City / State / PIN empty so checkout asks
+      // for them. (A default city here once put "Indore, Madhya Pradesh" on orders delivered in
+      // Odisha, and the State drives GST.)
       const fallbackFromCoords = (latitude, longitude) => ({
         name: `Lat ${Number(latitude).toFixed(5)}, Lng ${Number(longitude).toFixed(5)}`,
         time: "12-15 mins",
-        city: currentLocation?.city || "Indore",
-        state: currentLocation?.state || "Madhya Pradesh",
-        pincode: currentLocation?.pincode || "452018",
+        city: "",
+        state: "",
+        stateCode: "",
+        pincode: "",
         latitude,
         longitude,
       });
@@ -126,9 +138,10 @@ export const LocationProvider = ({ children }) => {
               liveLocation = {
                 name: result.formattedAddress,
                 time: "12-15 mins",
-                city: liveLocation.city,
-                state: liveLocation.state,
-                pincode: liveLocation.pincode,
+                city: result.city || "",
+                state: result.state || "",
+                stateCode: result.stateCode || "",
+                pincode: result.pincode || "",
                 latitude,
                 longitude,
               };
@@ -307,13 +320,15 @@ export const LocationProvider = ({ children }) => {
         const parsed = JSON.parse(raw);
         const addressName = parsed.address || parsed.name;
         if (parsed && addressName) {
+          const stale = isStaleIndoreDefault(parsed);
           updateLocation(
             {
               name: addressName,
               time: parsed.time || "12-15 mins",
-              city: parsed.city,
-              state: parsed.state,
-              pincode: parsed.pincode,
+              city: stale ? "" : parsed.city,
+              state: stale ? "" : parsed.state,
+              stateCode: stale ? "" : parsed.stateCode || "",
+              pincode: stale ? "" : parsed.pincode,
               latitude: parsed.latitude,
               longitude: parsed.longitude,
             },

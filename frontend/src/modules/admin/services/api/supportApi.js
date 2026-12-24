@@ -40,6 +40,14 @@ export const adminSupportApi = {
         axiosInstance.get('/reviews/admin/pending', { params }),
     updateReviewStatus: (id, status) =>
         axiosInstance.patch(`/reviews/admin/status/${id}`, { status }),
+
+    // Founder Letters
+    getFounderMessages: (params) =>
+        axiosInstance.get('/founder-messages/admin/all', { params }),
+    markFounderMessageRead: (id) =>
+        axiosInstance.patch(`/founder-messages/admin/${id}/read`),
+    replyFounderMessage: (id, reply) =>
+        axiosInstance.post(`/founder-messages/admin/${id}/reply`, { reply }),
 };
 
 export default adminSupportApi;

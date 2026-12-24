@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { nameWithVariant } from '@shared/utils/itemName';
 import { X, Printer, Download, Share2 } from 'lucide-react';
+import BillPrintButtons from '@/shared/invoice/BillPrintButtons';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSettings } from '@core/context/SettingsContext';
 import { generateInvoicePdf } from '@/shared/utils/invoiceGenerator';
 import { generateAdminInvoicePdf } from '@/shared/utils/adminInvoiceGenerator';
+import { feeWithGst, getLineGst, getServiceGstRate, isGstOnTop, splitInclusive } from '@/shared/utils/orderGst';
 
 const InvoiceModal = ({ isOpen, onClose, order }) => {
     const { settings } = useSettings();
@@ -25,11 +28,24 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
         unreachableCharge: order.pricing?.unreachableCharge || order.paymentBreakdown?.unreachableChargeCharged || 0,
         grandTotal: order.pricing?.total || order.paymentBreakdown?.grandTotal || order.bill?.grandTotal || 0,
     };
-    const items = (order.items || []).map(item => ({
-        name: item.product?.name || item.name || 'Product',
+    const items = (order.items || []).map((item, index) => ({
+        gst: getLineGst(order, index),
+        name: nameWithVariant(item, item.product?.name || item.name || 'Product'),
         qty: item.quantity || item.qty || 1,
         price: item.price || 0,
     }));
+    const sum = (values) => values.reduce((total, value) => total + value, 0);
+    const productGst = sum(items.map(item => (item.gst.recorded && item.gst.applicable ? item.gst.gst : 0)));
+    const feeGst = sum(
+        [
+            ['deliveryFee', bill.deliveryFee],
+            ['handlingFee', bill.handlingFee],
+            ['platformFee', bill.platformFee],
+            // Surge carries GST only where GST was added on top.
+            ...(isGstOnTop(order) ? [['surgeCharge', bill.surgeCharge]] : []),
+        ].map(([key, amount]) => splitInclusive(feeWithGst(order, key, amount), getServiceGstRate(order, key)).gst),
+    );
+    const productGstMissing = items.some(item => !item.gst.recorded);
 
     const handlePrint = () => {
         window.print();
@@ -115,7 +131,14 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
                                         <tbody className="divide-y divide-slate-50">
                                             {items.map((item, idx) => (
                                                 <tr key={idx}>
-                                                    <td className="px-4 py-3 text-slate-700 font-medium break-words">{item.name}</td>
+                                                    <td className="px-4 py-3 text-slate-700 font-medium break-words">
+                                                        {item.name}
+                                                        {item.gst.recorded && item.gst.applicable && (
+                                                            <span className="block text-xs text-slate-400 font-normal">
+                                                                GST {item.gst.rate}%: ₹{item.gst.gst.toFixed(2)} on ₹{item.gst.taxable.toFixed(2)}
+                                                            </span>
+                                                        )}
+                                                    </td>
                                                     <td className="px-4 py-3 text-slate-500 text-right">{item.qty}</td>
                                                     <td className="px-4 py-3 text-slate-800 font-bold text-right whitespace-nowrap">₹{item.price}</td>
                                                 </tr>
@@ -187,10 +210,21 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
                                         <span>Total Paid</span>
                                         <span>₹{bill.grandTotal}</span>
                                     </div>
+                                    <p className="text-xs text-slate-400">
+                                        Prices include GST. Products: ₹{productGst.toFixed(2)}, fees: ₹{feeGst.toFixed(2)}.
+                                        {productGstMissing && ' Product GST was not recorded for some items.'}
+                                    </p>
                                 </div>
                             </div>
 
                             {/* Footer Actions */}
+                            {isGstOnTop(order) ? (
+                            <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex flex-col gap-2">
+                                {/* GST-on-top orders: the official tax invoice, from the issued documents */}
+                                <p className="text-xs font-bold text-slate-600">Tax invoice</p>
+                                <BillPrintButtons orderId={displayOrderId} formats={['a4', '80mm', '58mm']} label={null} />
+                            </div>
+                            ) : (
                             <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex gap-3">
                                 <button onClick={handlePrint} className="flex-1 py-3 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-colors shadow-lg" style={{ backgroundColor: primaryColor }}>
                                     <Printer size={18} /> Print
@@ -199,6 +233,7 @@ const InvoiceModal = ({ isOpen, onClose, order }) => {
                                     <Download size={18} /> Save PDF
                                 </button>
                             </div>
+                            )}
 
                             <style>
                                 {`
