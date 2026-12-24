@@ -354,6 +354,8 @@ const Orders = () => {
                         ? 'Cash on Delivery'
                         : order.payment?.method === 'wallet' ? 'Wallet' : 'Online Paid',
                     seller: order.seller,
+                    restaurantNote: order.restaurantNote || '',
+                    dontSendCutlery: Boolean(order.dontSendCutlery),
                     pricing: order.pricing,
                     paymentBreakdown: order.paymentBreakdown,
                     bill: {
@@ -440,16 +442,32 @@ const Orders = () => {
         const items = order.items || [];
         if (!items.length) return null;
         return (
-            <ul className="mt-2 space-y-0.5">
-                {items.map((it, i) => (
-                    <li key={`${it.productId || i}-${it.variantSlot || ''}`} className="text-[11px] font-semibold text-slate-700 leading-snug">
-                        <span className="font-black text-slate-900">{it.qty} ×</span> {it.name}
-                        {(it.variantName || it.variantSlot) && (
-                            <span className="text-slate-500"> ({it.variantName || it.variantSlot})</span>
+            <div className="mt-2 space-y-1.5">
+                <ul className="space-y-0.5">
+                    {items.map((it, i) => (
+                        <li key={`${it.productId || i}-${it.variantSlot || ''}`} className="text-[11px] font-semibold text-slate-700 leading-snug">
+                            <span className="font-black text-slate-900">{it.qty} ×</span> {it.name}
+                            {(it.variantName || it.variantSlot) && (
+                                <span className="text-slate-500"> ({it.variantName || it.variantSlot})</span>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+                {(order.dontSendCutlery || order.restaurantNote) && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {order.dontSendCutlery && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
+                                No Cutlery
+                            </span>
                         )}
-                    </li>
-                ))}
-            </ul>
+                        {order.restaurantNote && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800 max-w-full truncate">
+                                Note: {order.restaurantNote}
+                            </span>
+                        )}
+                    </div>
+                )}
+            </div>
         );
     };
 

@@ -518,6 +518,24 @@ const OrderDetailModal = ({ order, isOpen, onClose, onStatusUpdate, onRefresh })
                                         </div>
                                     ))}
                                 </div>
+
+                                {(localOrder.dontSendCutlery || localOrder.restaurantNote) && (
+                                    <div className="mt-4 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-2">
+                                        <h4 className="text-[11px] font-black text-amber-800 uppercase tracking-widest">
+                                            Customer Instructions
+                                        </h4>
+                                        {localOrder.dontSendCutlery && (
+                                            <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-emerald-100/80 border border-emerald-200 text-xs font-bold text-emerald-800">
+                                                Don&apos;t send cutlery
+                                            </div>
+                                        )}
+                                        {localOrder.restaurantNote && (
+                                            <p className="text-xs font-semibold text-slate-800 leading-relaxed">
+                                                Note: {localOrder.restaurantNote}
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
                             </div>
 
                             {/* Footer */}

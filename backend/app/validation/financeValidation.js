@@ -45,6 +45,8 @@ export const createFinanceOrderSchema = checkoutPreviewSchema.keys({
   items: Joi.array().items(orderItemSchema).min(1).optional(),
   paymentMode: Joi.string().valid("ONLINE", "COD", "WALLET").required(),
   walletAmount: Joi.number().min(0).default(0),
+  restaurantNote: Joi.string().trim().max(500).allow("").optional().default(""),
+  dontSendCutlery: Joi.boolean().optional().default(false),
 });
 
 export const verifyOnlinePaymentSchema = Joi.object({

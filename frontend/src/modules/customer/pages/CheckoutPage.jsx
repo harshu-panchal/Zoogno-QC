@@ -305,6 +305,8 @@ const CheckoutPage = () => {
   const [coupons, setCoupons] = useState([]);
   const [manualCode, setManualCode] = useState("");
   const [emptyBoxData, setEmptyBoxData] = useState(null);
+  const [restaurantNote, setRestaurantNote] = useState("");
+  const [dontSendCutlery, setDontSendCutlery] = useState(false);
 
   // Dynamically load empty-box Lottie only when cart is empty
   useEffect(() => {
@@ -1196,6 +1198,8 @@ const CheckoutPage = () => {
         walletAmount: walletForOrder,
         couponId: selectedCoupon?.couponId || null,
         couponCode: selectedCoupon?.code || null,
+        restaurantNote: restaurantNote.trim(),
+        dontSendCutlery,
         items: cart.map((item) => ({
           product: item.id || item._id,
           name: item.name,
@@ -1494,6 +1498,19 @@ const CheckoutPage = () => {
                   onMoveToWishlist={handleMoveToWishlist}
                   showAll={showAllCartItems}
                   onToggleShowAll={() => setShowAllCartItems((v) => !v)}
+                  restaurantNote={restaurantNote}
+                  onChangeNote={setRestaurantNote}
+                  dontSendCutlery={dontSendCutlery}
+                  onToggleCutlery={() => setDontSendCutlery((v) => !v)}
+                  onAddMoreItems={() => {
+                    const sellerId =
+                      cart[0]?.sellerId?._id ||
+                      cart[0]?.sellerId ||
+                      cart[0]?.seller?._id ||
+                      cart[0]?.seller ||
+                      pricingPreview?.sellerGroups?.[0]?.sellerId;
+                    navigate(sellerId ? `/store/${sellerId}` : "/shop-by-store");
+                  }}
                 />
 
                 <CheckoutWishlistSection
