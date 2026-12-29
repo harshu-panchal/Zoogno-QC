@@ -59,8 +59,8 @@ Redis is **mandatory in production** (`NODE_ENV=production`). Startup fails if n
 | `SMS_INDIA_HUB_API_KEY` | â€” | Real SMS: **Yes** | SMS India HUB API key |
 | `SMS_INDIA_HUB_SENDER_ID` | â€” | Real SMS: **Yes** | DLT-registered sender ID |
 | `SMS_INDIA_HUB_DLT_TEMPLATE_ID` | â€” | Real SMS: **Yes** | Approved DLT template ID |
-| `SMS_INDIA_HUB_URL` | `http://cloud.smsindiahub.in/vendorsms/pushsms.aspx` | No | SMS India HUB endpoint |
-| `SMS_INDIA_HUB_TIMEOUT_MS` | `10000` | No | SMS provider request timeout |
+| `SMS_INDIA_HUB_URL` | `https://cloud.smsindiahub.in` | No | Cloudflare Worker base URL when configured; the sender appends `/vendorsms/pushsms.aspx` |
+| `SMS_INDIA_HUB_TIMEOUT_MS` | `15000` | No | SMS provider request timeout in ms (minimum 15000) |
 
 ## Email / SMTP
 

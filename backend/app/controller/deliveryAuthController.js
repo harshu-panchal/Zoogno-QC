@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import handleResponse from "../utils/helper.js";
 import { sendSmsIndiaHubOtp } from "../services/smsIndiaHubService.js";
 import { generateOTP, useRealSMS } from "../utils/otp.js";
+import { isTestLoginOtpPhone, TEST_LOGIN_OTP } from "../utils/testLoginOtp.js";
 import { uploadToCloudinary } from "../services/mediaService.js";
 import DriverStatus from "../models/driverStatus.js";
 import { getFirebaseAdminApp } from "../config/firebaseAdmin.js";
@@ -57,10 +58,7 @@ export const signupDelivery = async (req, res) => {
             return handleResponse(res, 400, "Delivery partner already exists");
         }
 
-        let otp = generateOTP();
-        if (phone === "8982292201") {
-            otp = "1234";
-        }
+        const otp = generateOTP();
 
         let aadharUrl = delivery?.documents?.aadhar || "";
         let panUrl = delivery?.documents?.pan || "";
@@ -134,7 +132,7 @@ export const signupDelivery = async (req, res) => {
             await delivery.save();
         }
 
-        if (useRealSMS() && phone !== "8982292201") {
+        if (useRealSMS()) {
             await sendSmsIndiaHubOtp({ phone, otp });
         }
 
@@ -162,15 +160,14 @@ export const loginDelivery = async (req, res) => {
         }
 
         let otp = generateOTP();
-        if (phone === "8982292201") {
-            otp = "1234";
-        }
+        const isTestLogin = isTestLoginOtpPhone(phone);
+        if (isTestLogin) otp = TEST_LOGIN_OTP;
 
         delivery.otp = otp;
         delivery.otpExpiry = Date.now() + 5 * 60 * 1000;
         await delivery.save();
 
-        if (useRealSMS() && phone !== "8982292201") {
+        if (useRealSMS() && !isTestLogin) {
             await sendSmsIndiaHubOtp({ phone, otp });
         }
 
