@@ -124,10 +124,10 @@ describe("sms OTP service", () => {
     process.env.SMS_INDIA_HUB_API_KEY = "api";
     process.env.SMS_INDIA_HUB_SENDER_ID = "SENDER";
     process.env.SMS_INDIA_HUB_DLT_TEMPLATE_ID = "template";
-    process.env.SMS_INDIA_HUB_URL = "http://cloud.smsindiahub.in/vendorsms/pushsms.aspx";
+    process.env.SMS_INDIA_HUB_URL = "https://cloud.smsindiahub.in";
 
     mockSellerFindOne.mockResolvedValue({ _id: "seller-1", phone: "9876543210" });
-    mockAxiosGet.mockResolvedValue({ data: "006|Template error" });
+    mockAxiosGet.mockResolvedValue({ status: 200, data: { ErrorCode: "006" } });
 
     await expect(
       sendSmsOtp({
@@ -139,6 +139,51 @@ describe("sms OTP service", () => {
       message: "SMS India HUB DLT template mismatch",
       providerCode: "006",
     });
+  });
+
+  it.each([
+    ["Customer", mockCustomerFindOne],
+    ["Seller", mockSellerFindOne],
+    ["Delivery", mockDeliveryFindOne],
+  ])("keeps the approved test number for %s login only", async (userType, findOne) => {
+    process.env.NODE_ENV = "production";
+    process.env.USE_MOCK_OTP = "false";
+    process.env.USE_REAL_SMS = "true";
+    findOne.mockResolvedValue({ _id: `${userType}-1`, phone: "6268423925" });
+    mockOtpCreate.mockResolvedValue({});
+
+    const result = await sendSmsOtp({
+      mobile: "6268423925",
+      userType,
+      purpose: "LOGIN",
+    });
+
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+    expect(result.provider).toBe("test_number");
+    expect(result).not.toHaveProperty("mockOtp");
+    expect(mockOtpCreate.mock.calls[0][0].otpHash).toBe(
+      __testables.hashOtp("6268423925", "1234", userType, "LOGIN"),
+    );
+  });
+
+  it("sends a real SMS to a former test number", async () => {
+    process.env.NODE_ENV = "production";
+    process.env.USE_MOCK_OTP = "false";
+    process.env.USE_REAL_SMS = "true";
+    process.env.SMS_INDIA_HUB_API_KEY = "api";
+    process.env.SMS_INDIA_HUB_SENDER_ID = "SENDER";
+    mockCustomerFindOne.mockResolvedValue({ _id: "customer-1", phone: "9111966732" });
+    mockOtpCreate.mockResolvedValue({});
+    mockAxiosGet.mockResolvedValue({ status: 200, data: { ErrorCode: "000" } });
+
+    const result = await sendSmsOtp({
+      mobile: "9111966732",
+      userType: "Customer",
+      purpose: "LOGIN",
+    });
+
+    expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+    expect(result.provider).toBe("sms_india_hub");
   });
 
   it("verifies a valid login OTP, deletes the session, and returns a JWT", async () => {

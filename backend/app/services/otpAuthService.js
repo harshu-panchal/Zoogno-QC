@@ -4,6 +4,7 @@ import { sendSmsIndiaHubOtp } from "./smsIndiaHubService.js";
 import { generateOTP, useRealSMS } from "../utils/otp.js";
 import * as redisManager from "./redisManager.js";
 import { isValidE164Phone, maskPhone, normalizePhoneNumber } from "../utils/phone.js";
+import { isTestLoginOtpPhone, TEST_LOGIN_OTP } from "../utils/testLoginOtp.js";
 
 const OTP_EXPIRY_MINUTES = () => parseInt(process.env.OTP_EXPIRY_MINUTES || "5", 10);
 const OTP_RESEND_COOLDOWN_SECONDS = () =>
@@ -118,9 +119,8 @@ export async function issueCustomerOtp({
   }
 
   let otp = generateOTP();
-  if (phone === "+918982292201") {
-      otp = "1234";
-  }
+  const isTestLogin = flow === "login" && isTestLoginOtpPhone(phone);
+  if (isTestLogin) otp = TEST_LOGIN_OTP;
   customer.otpHash = hashOtp(phone, otp);
   customer.otpExpiresAt = new Date(now.getTime() + OTP_EXPIRY_MINUTES() * 60 * 1000);
   customer.otpFailedAttempts = 0;
@@ -134,7 +134,7 @@ export async function issueCustomerOtp({
 
   await customer.save();
 
-  if (useRealSMS() && phone !== "+918982292201") {
+  if (useRealSMS() && !isTestLogin) {
     await dispatchCustomerOtpSms({ phone, otp });
     otpAuditLog("customer_otp_sms_dispatched", {
       phone: maskPhone(phone),

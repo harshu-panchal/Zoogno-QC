@@ -15,6 +15,7 @@ import {
   getOtpLength,
   normalizeMobile,
 } from "../../utils/smsHelpers.js";
+import { isTestLoginOtpPhone, TEST_LOGIN_OTP } from "../../utils/testLoginOtp.js";
 
 const SUPPORTED_USER_TYPES = ["Admin", "Seller", "Customer", "Delivery"];
 const SUPPORTED_PURPOSES = ["LOGIN", "SIGNUP", "PASSWORD_RESET"];
@@ -174,18 +175,21 @@ export async function sendSmsOtp({ mobile, userType, purpose, ipAddress = "unkno
   }
 
   let otp = generateOTP(getOtpLength());
-  if (normalizedMobile === "6268423925" || normalizedMobile === "9111966732") {
-    otp = "1234";
-  }
+  const isTestLogin = purpose === "LOGIN"
+    && ["Customer", "Seller", "Delivery"].includes(userType)
+    && isTestLoginOtpPhone(normalizedMobile);
+  if (isTestLogin) otp = TEST_LOGIN_OTP;
   const expiresAt = new Date(Date.now() + getExpiryMinutes() * 60 * 1000);
 
-  await OtpSession.deleteMany({ mobile: normalizedMobile, userType, purpose });
-
   const otpHash = hashOtp(normalizedMobile, otp, userType, purpose);
-  const smsResult = isMockOtpEnabled()
-    ? { provider: "mock", providerCode: "MOCK" }
-    : await sendSmsViaSmsIndiaHub({ mobile: normalizedMobile, otp });
+  const smsResult = isTestLogin
+    ? { provider: "test_number", providerCode: "TEST" }
+    : isMockOtpEnabled()
+      ? { provider: "mock", providerCode: "MOCK" }
+      : await sendSmsViaSmsIndiaHub({ mobile: normalizedMobile, otp });
 
+  // A refused send must not invalidate a previously delivered, unexpired OTP.
+  await OtpSession.deleteMany({ mobile: normalizedMobile, userType, purpose });
   await OtpSession.create({
     mobile: normalizedMobile,
     userType,
@@ -199,7 +203,7 @@ export async function sendSmsOtp({ mobile, userType, purpose, ipAddress = "unkno
     module: "sms-otp",
     userType,
     purpose,
-    mobile: normalizedMobile,
+    mobileLast4: normalizedMobile.slice(-4),
     ipAddress,
     provider: smsResult.provider,
   });
@@ -298,7 +302,7 @@ export async function verifySmsOtp({ mobile, otp, userType, purpose, ipAddress =
     module: "sms-otp",
     userType,
     purpose,
-    mobile: normalizedMobile,
+    mobileLast4: normalizedMobile.slice(-4),
     ipAddress,
   });
 

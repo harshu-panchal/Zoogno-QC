@@ -171,7 +171,9 @@ async function dispatchPhoneOtp({ phone, otp }) {
     return;
   }
 
-  console.log(`[SellerPhoneOTP][mock] ${phone} -> ${otp}`);
+  console.info("[SellerPhoneOTP][mock] SMS delivery skipped", {
+    phoneLast4: String(phone).slice(-4),
+  });
 }
 
 function signVerificationToken({ channel, target }) {
@@ -270,10 +272,7 @@ export async function issueSellerVerificationOtp({
     }
   }
 
-  let otp = generateSellerOtp(normalizedChannel);
-  if (normalizedChannel === "phone" && target === "6268423925") {
-    otp = "1234";
-  }
+  const otp = generateSellerOtp(normalizedChannel);
   const expiresAt = new Date(now.getTime() + OTP_EXPIRY_MINUTES() * 60 * 1000);
 
   if (!session) {
@@ -478,10 +477,7 @@ export async function issueSellerForgotPasswordOtp({
     }
   }
 
-  let otp = generateSellerOtp(normalizedChannel);
-  if (normalizedChannel === "phone" && target === "6268423925") {
-    otp = "1234";
-  }
+  const otp = generateSellerOtp(normalizedChannel);
   const expiresAt = new Date(now.getTime() + OTP_EXPIRY_MINUTES() * 60 * 1000);
 
   if (!session) {
